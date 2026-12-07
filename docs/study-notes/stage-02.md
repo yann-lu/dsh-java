@@ -1,298 +1,358 @@
-# 第 02 站学习笔记 — 领域模型与 LLM（完整版）
+# 第 02 站学习笔记 — 领域模型与 LLM
 
-> 站点：第 02 站 · 日期：2026-11-24 ~ 11-27 · 状态：G2.1~G2.5 ✅（G2.6 收站中）
-> 上一站：[stage-01](stage-01.md) · 架构总览：[technical-architecture](../technical-architecture.md) §2.3
-
----
-
-## 全站地图：第 02 站在造什么
-
-**终点**：`POST /api/agent/message` → 大模型 → 返回 assistant 文本。
-**不造**（后续站的）：SSE 流（03）、会话持久化（03）、ReAct 循环（04）、工具（04）、策略树（05）。
-
-```text
-浏览器/curl
-   │ POST /api/agent/message {agentId, message, channelCode?}
-   ▼
-AgentController        (trigger/http)     ── HTTP 协议层：@PostMapping + @RequestBody
-   ▼
-AgentApi               (trigger/service)  ── IAgentApi 实现：try/catch 包出 Response 语义
-   ▼
-IAgentUseCase          (case 接口)        ── case 层契约
-   ▼
-AgentUseCase           (cases/agent)      ── 薄用例：校验→组消息→流式调用→收流→拼DTO
-   │
-   ├── GenerateOptions  ── "要什么"的打包
-   ▼
-ILlmRuntimePort        (domain 端口)      ── 领域唯一模型插座（接口）
-   ▼
-InMemoryLlmRuntimePort (infra)           ── Map<provider, LlmAdapter> 路由
-   ▼
-DeepSeekAdapter        (infra, 920行)    ── HTTP+SSE → StreamChunk 溪流
-   ▼
-BlockAssembler         (domain/llm/...)  ── 水滴攒回水桶 = Message
-   ▼
-AgentMessageResponseDTO (api/dto)        ── 翻译回协议格式
-```
-
-**依赖方向铁律**：trigger → api/case → domain ← infrastructure；types 是所有人脚下的契约层。
+> 结构约定：**目标 → 技术方案 → 核心代码（真实代码，逐段讲解）**。测试类与样板代码不收录，只在讲解中提及其验证意图。
+> 日期：2026-11-24 ~ 11-28 · tag `stage-02` · 上一站：[stage-01](stage-01.md)
 
 ---
 
-## G2.1 · types 消息模型 ✅ 2026-11-24
+## 一、这一站的目标
 
-### 一句话总纲
+**一句话**：让 `POST /api/agent/message` 穿过完整分层，真的调用一次大模型并返回文本——从这里开始，项目从"骨架"变成"活物"。
 
-**Message 是信封，ContentBlock 家族是信纸。** 信封管"谁在什么时候说的一句话"，信纸管"说的到底是什么"。
+**完成标志（roadmap 原文，全部达成）**：
 
-### 一条消息的一生（ReAct 视角）
+- ✅ `/api/agent/message` 返回助手文本
+- ✅ 未配置 Key / 错误渠道时返回可读错误（不是空回复或 500 堆栈）
+- ✅ `BlockAssembler` 有单元测试（7 个）+ SSE 解析桩测试（1 个）
+- ✅ `types` 零 Spring 依赖
+- ✅ tag `stage-02`
 
-用户问"查下今天天气"，系统里依次出现四条消息——这就是未来 ReactLoopAgent 的全部燃料：
+**明确不做什么（减法边界）**：SSE 推流（03）、会话持久化（03）、ReAct 循环（04）、工具（04）、策略树（05）、channelCode≠provider 的路由表（09）。
+
+---
+
+## 二、技术方案
+
+### 数据流（一条消息的完整旅程）
 
 ```text
-① Message(role=user,      content=[TextBlock("查下天气")],          source=UserSource())
-② Message(role=assistant, content=[TextBlock("我查一下"),
-                                        ToolCallBlock(callId=c1, name=web_search, args=…)],
-                            source=ModelMessageSource("deepseek","deepseek-chat"))
-③ Message(role=tool,      content=[ToolResultBlock(callId=c1, …)],  source=ToolMessageSource("c1"))
-④ Message(role=assistant, content=[TextBlock("今天晴天，25 度")],    source=ModelMessageSource(…))
+curl → AgentController (HTTP)
+     → AgentApi (门面：异常→Response 语义)
+     → AgentUseCase (用例：校验→组消息→调端口→收流→拼DTO)
+     → ILlmRuntimePort (domain 接口)
+     → InMemoryLlmRuntimePort (Map<provider, adapter> 路由)
+     → DeepSeekAdapter (HTTP SSE → StreamChunk 溪流)
+     → BlockAssembler (水滴攒回水桶 = Message)
+     → AgentMessageResponseDTO (翻译回协议)
 ```
 
-①喂给模型 → 产出② → 工具执行产生③ → 回填再喂 → 产出④。
-`ToolCallBlock` ↔ `ToolResultBlock` 靠 **callId 配对**——这就是 ReAct 的 Act / Observe。
+### 五个关键决策
 
-### 类职责速查
-
-| 类 | 职责 | 关键点 |
+| # | 决策 | 为什么 |
 | --- | --- | --- |
-| `Message` | 一次发言的不可变快照 | 投递、模型请求、事件落库、回放全程唯一载体 |
-| `MessageSource` | 谁产生的（领域视角） | **sealed 接口** + 4 个嵌套 record：User / Plugin(plugin) / Model(provider,model) / Tool(callId) |
-| `ContentBlock` | 内容抽象（sealed 接口） | 一条消息 = 异构块的**有序列表**，不是字符串 |
-| `TextBlock` | 给用户看的正文 | |
-| `ReasoningBlock` | 模型思考过程 | 展示用，一般不回传下次请求 |
-| `ToolCallBlock` | 模型发起的工具调用请求 | Act |
-| `ToolResultBlock` | 工具执行结果 | Observe；`isError` 让失败也是合法内容 |
+| 1 | 消息 = 信封（Message）+ 信纸（ContentBlock 家族），不可变 record | 一条消息是异构块序列（说人话+发起工具调用可同条），结构化保存在源头，后面渲染/执行/回填不用重解析 |
+| 2 | 端口-适配器两级路由：领域只认识 `ILlmRuntimePort`，厂商各自实现 `LlmAdapter` | 新增厂商 = 加一个 adapter + registerAdapter，领域零改动（"新增渠道零新 Bean"） |
+| 3 | `stream()` 返回 `Flow.Publisher<StreamChunk>` 而非 String | SSE 直通（来一片推一片）+ 背压（request(n)）+ 惰性（订阅才发请求） |
+| 4 | 错误编码进正常值对象：`Finish(Error(LlmFailure))` 也是流里的一帧 | 上层按 finish 语义分流即可，不必为每个错误建异常通道；可判断的状态优于抛出的异常 |
+| 5 | 三层薄壳（Controller→AgentApi→UseCase），每层薄到透明 | 协议可换（gRPC）、trigger 不摸 domain 内部、用例是策略树/事务/审计的挂载点 |
 
-### 三个设计点
+### 依赖方向铁律
 
-1. **content 为什么是 `List<ContentBlock>` 而不是 `String`？** 现代 LLM 一条消息是混合物（一边说"我查一下"一边发起工具调用）。拍平成 String 丢结构，后面每一步都得重新解析——**结构化保存在源头**。
-2. **`role` 和 `source` 是同一句话的两个视角**：`role` 给**模型协议**看（LLM API 只认它）；`source` 给**领域逻辑**看（渲染、审计、事件分类）。一个对外，一个对内。
-3. **`sealed` 的穷尽性**：加 `ImageBlock` 时所有 `switch (block)` 编译报错——类型系统替你记住业务约定。
-
-### 为什么放 types 不放 domain
-
-types 是"边界上的通用语"：插件只被允许依赖它；稳定依赖原则（最稳定的契约放最里层）；零 Spring，插件工程不拉 Spring 也能编译。domain 依赖 types，永不反向。
+`trigger → api/case → domain ← infrastructure`，`domain → types`；types 是零 Spring 的契约层，插件未来只允许依赖它。
 
 ---
 
-## G2.2 · domain.llm 端口与流式值对象 ✅ 2026-11-24
+## 三、核心代码与讲解（按链路 5 段）
 
-### 一句话总纲
+### 3.1 消息模型 —— Message 与 ContentBlock（types）
 
-8 个类 = 三个问题：**向模型要什么**（GenerateOptions）、**模型怎么一点点回**（StreamChunk 全家）、**回完之后的三种元信息**（FinishReason / TokenUsage / LlmFailure）。两个接口回答"找谁要"：ILlmRuntimePort 是总闸，LlmAdapter 是各品牌插头。
-
-### 8 个类逐个说
-
-| 类 | 形状 | 干什么 | 为什么需要它 |
-| --- | --- | --- | --- |
-| `GenerateOptions` | record | 一次生成的全部入参 | **连 provider/baseUrl/apiKey 都打进去** → 切换模型渠道=换参数，不是改代码重启（模型热切换的原理） |
-| `StreamChunk` | sealed + 8 record | 流式分片 | LLM 的回答是 token 溪流，不是一整块 |
-| `FinishReason` | sealed | 为什么停了 | `Stop`=说完；`MaxTokens`=被截断（第 04 站续写 4 次的依据）；`ToolCalls`=模型要调工具；`Error`=失败。ReactLoop 的路标 |
-| `TokenUsage` | record | 输入/输出 token 数 | 上下文压缩（保留 1/4）、压力阈值 100k 的计量单位 |
-| `LlmFailure` | record | 归一化的失败 | 各家 API 错误格式五花八门 → 统一翻译，上层不认识任何一家的协议 |
-| `ILlmRuntimePort` | interface | 领域唯一模型插座 | domain 只 import 它，永不 import HttpClient——六边形的"里侧" |
-| `LlmAdapter` | interface | 单厂商适配契约 | DeepSeek/OpenAI/Anthropic 各一个实现——六边形的"外侧插头" |
-| `ResolvedRetryPolicy` | sealed | 重试策略解析结果 | `retryPolicy()` 的返回值：重试几次/间隔/对哪些错误生效 |
-
-### StreamChunk 的 8 种水滴
-
-| 变体 | 含义 |
-| --- | --- |
-| `BlockStart` / `BlockEnd` | 一段内容的左右括号（带 index 配对） |
-| `TextDelta` | 正文增量 |
-| `ReasoningDelta` | 思考过程增量（R1 类模型） |
-| `ToolCallDelta` | **工具调用的参数 JSON 也是流式逐片吐的**——最反直觉的一块，BlockAssembler 负责拼完整 |
-| `Usage` / `Finish` | 元信息帧（花多少 / 为什么停） |
-| `Retry` | 上游要求重试的信号（推给前端显示"重试中"） |
-
-### 一次生成的旅程
-
-```text
-Agent 要回答
-→ GenerateOptions(provider/model/messages/maxTokens/apiKey…)   ← 要什么（渠道信息也打进去→热切换不重启）
-→ ILlmRuntimePort.stream(options) : Flow.Publisher<StreamChunk> ← 领域唯一插座
-→ 端口按 provider 路由到 LlmAdapter 实现                        ← 总闸选插头
-→ adapter 发 HTTP SSE，一行 JSON 翻译成一个 StreamChunk 发布      ← 水滴
-→ BlockAssembler（G2.3）把水滴攒回 Message                      ← 水桶
-→ Finish 帧(为什么停) / Usage 帧(花多少) / 失败归一为 LlmFailure
-```
-
-### 为什么返回 Flow.Publisher 而不是 String
-
-1. **SSE 直通**：第 03 站要把增量实时推给浏览器——Publisher 是"推"语义，来一片推一片；String 要攒一桶才给
-2. **背压**：Flow.Subscriber 可 `request(n)` 按消费能力拉取，2000 token 的大回答不会灌爆内存
-3. **惰性**：订阅才发起 HTTP 请求
-
-### port 与 adapter 两级的关系
-
-`ILlmRuntimePort` 稳定不变（领域只认识它）；`LlmAdapter` 可插拔（每家协议一个实现）。**新增厂商 = 新增一个 adapter 实现 + registerAdapter 注册，领域零改动**——"新增渠道零新 Bean"的根基。
-
----
-
-## G2.3 · BlockAssembler（第一个真逻辑类，水滴→水桶）✅ 2026-11-24
-
-### 职责
-
-无状态拼装器：消费 StreamChunk 溪流，攒出结构化 assistant Message。`push(chunk)` 按 index 累积，`finish()` 后产出 `blocks()/usage()/finish()/message(source)`——**token 流 → assistant Message 的唯一路径**。
-
-### 内部结构（自己设计的）
-
-- `PartialBlock`：text 累积（StringBuilder）+ toolCallId/name + 已冻结的成品 block
-- `LinkedHashMap<index, PartialBlock>` + order 列表保序（index 乱序到达也按 BlockStart 顺序输出）
-- `ensure(index, type)`：**delta 先于 BlockStart 到达也能接**（乱序防御——真实 SSE 可能这样）
-- BlockEnd "first close wins"：冻结后忽略迟到分片（stragglers）
-- MaxTokens 终止：丢弃 ToolCallBlock（残缺调用不可执行）
-
-### 关键设计决定（本站亮点）
-
-**空流不抛异常**：只有 Usage/Finish 时 blocks() 返回空表、finish() 保留语义（如 ToolCalls）。把"异常与否"编码进 FinishReason 值对象，让上层按"为什么空"分流——**事件溯源风格：可判断的状态优于抛出的异常**。
-
-### 单元测试 7 个（全绿）
-
-正常文本流 / ToolCall 分片重组（id/name 第一片 + arguments 三片）/ 空流元数据保留 / 无 Finish 默认 Stop / 乱序 delta / MaxTokens 丢工具块 / 补充用例。**同包测试 + 手工构造小 chunk 直接喂，不用起任何网络服务**——这就是"测试可以放同包访问包私有成员，不必为此破坏封装"。
-
-### 教训
-
-javadoc 模板占位句（"处理push/表示BlockAssembler"）不如不写——注释要写"为什么"。
-
----
-
-## G2.4 · LLM 适配器 ✅（有条件，桩测试欠账进 G2.6 还）
-
-### 本站产物
-
-`DeepSeekAdapter`（920 行，对齐原版规模）：HTTP POST `/chat/completions`（stream=true）→ 逐行读响应 → `translateSse` 解析 → `SubmissionPublisher<StreamChunk>` 发布；含 `[DONE]` 终止检测、非流式兜底（`doNonStreamFallback`）、错误归一化（`publishError`）。`OpenAiCompatibleAdapter` 继承差异化。`InMemoryLlmRuntimePort` 做 Map 路由（+unregister/fallback 工厂）。
-
-### SubmissionPublisher 在链里的角色（口试答错的，这里记牢）
-
-**生产者-消费者桥，协议无关的流式枢纽**：
-
-```text
-translateSse 每解析一行 JSON → 构造 StreamChunk → publisher.submit(chunk)
-                    ↓
-stream() 把 publisher 作为 Flow.Publisher 返回给调用方
-                    ↓
-订阅它的是用例层收流逻辑（G2.5 的 CountDownLatch 订阅者；第 04 站换成 ReactLoopAgent）
-```
-
-它和"各类 Adapter"**无关**——adapter 是生产者，它是桥。记住：**桥不关心水从哪来（哪家协议），只关心把水送给谁（订阅者）**。
-
-### 正确但未还的账
-
-SSE 解析的同包桩测试：喂 5 行假 SSE 文本 → 断言 chunk 序列（G2.6 必还）。
-
----
-
-## G2.5 · api/case/trigger 三层薄壳 ✅ 2026-11-27
-
-### channelCode 是什么（模型路由第一课）
-
-**一个渠道 = 一家可用的模型服务**（供应商+协议+凭据+网关地址的组合），`channelCode` 是它的名字。分工：
-
-- `channelCode`：**业务视角**（面向请求方："我要用哪个渠道"）
-- `provider`：**协议适配视角**（面向端口路由，Map 的 key）
-- G2.5 最简处理：两者相等；**第 09 站才让它们分化**（harness_model_setting 表接管）
-
-provider/model 的来路：请求带 channelCode → 用它；没带 → 回落 `harness.llm.deepseek.*` 配置的默认渠道。**API key 永远不在请求里**——渠道细节在配置/数据库，这就是"换模型=切渠道码，代码零改动"。
-
-### 三层各自的薄法（为什么绕三层）
-
-| 层 | 文件 | 薄在哪 | 为什么必须存在 |
-| --- | --- | --- | --- |
-| trigger/http | `AgentController` | `@PostMapping` + 一行委托 | 只管 HTTP 协议；换 gRPC/WS 只换这层 |
-| trigger/service | `AgentApi` | try/catch 包出 Response 语义 | 实现 api 模块的**门面接口**；异常→`invalidArgument`/`internalError` 的翻译站 |
-| case | `AgentUseCase` | 校验→组消息→调端口→收流→拼 DTO | 用例编排；第 05 站进化为策略树入口，**方法名不变内脏进化** |
-
-**不直接调端口的三层理由**（口试题）：协议解耦（HTTP 换 gRPC）、门面隔离（trigger 不 import domain 内部）、用例可进化（策略树/事务/审计挂载点）。每层薄到几乎透明——**薄不是缺陷，是可替换性的代价**。
-
-### AgentUseCase 的收流模板（本站核心代码模式，背下来）
+**核心代码**（`types/.../domain/model/entity/Message.java`）：
 
 ```java
-var assembler = new BlockAssembler();
-var done = new CountDownLatch(1);
-var error = new AtomicReference<Throwable>();   // 跨线程带回异常
-
-publisher.subscribe(new Flow.Subscriber<>() {
-    onSubscribe → subscription.request(Long.MAX_VALUE)   // 拉全部
-    onNext      → assembler.push(item)                    // 水滴进桶
-    onError     → error.set(t); done.countDown()          // 记异常+放行
-    onComplete  → done.countDown()
-});
-done.await();                    // ★ 订阅是异步的！不等就 return 空对象
-if (error.get() != null) → 可读错误进 DTO.error 字段（不抛 500）
-else if (blocks 为空)    → "模型未返回任何内容"（roadmap 点名的坑）
+public record Message(String id,
+        String role,                      // 对模型协议：system/user/assistant/tool
+        List<ContentBlock> content,       // 信纸：异构块列表
+        MessageSource source) {           // 对领域逻辑：谁产生的
+    public Message {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(role, "role");
+        content = List.copyOf(content);   // 防御性拷贝：不可变承诺成立
+        Objects.requireNonNull(source, "source");
+    }
+    public static Message createUser(List<ContentBlock> content, MessageSource source) {
+        return new Message(UUID.randomUUID().toString(), "user", content, source);
+    }
+    // createAssistant / createToolResult 同构（按 callId 包 ToolResultBlock）
+}
 ```
 
-**踩过的坑**：第一版忘 `await()`，订阅完直接拼 DTO → 返回永远是空的。**"subscribe 返回 ≠ 数据到了"是流式编程第一课**。（await 要处理 InterruptedException：`Thread.currentThread().interrupt()` + 记入 error——你终版处理对了。）
+```java
+// types/.../valobj/ContentBlock.java —— sealed 联合 + 工厂：
+public sealed interface ContentBlock permits
+        TextBlock, ReasoningBlock, ToolCallBlock, ToolResultBlock, ImageBlock {}
+// MessageSource 同风格：sealed 接口 + 4 个嵌套 record
+//   UserSource() / PluginSource(plugin) / ModelMessageSource(provider, model) / ToolMessageSource(callId)
+```
 
-### DTO 与领域对象之间永远隔一道翻译
+**讲解**：
 
-`AgentMessageResponseDTO.messages` 是 `List<Map<String,Object>>`（wire 格式），**不是** `List<Message>`。用例里 `toMessageMap()`：遍历 content blocks → `instanceof TextBlock` → 拼纯文本 → `{"role", "content"}`。**roadmap 常见坑第一条：DTO 是协议对象，Message 是领域对象，两者混用会让 case 和 trigger 互相污染。**
+- **信封与信纸**：Message 管"谁在什么时候说的一句话"，ContentBlock 管"说的到底是什么"。四个静态工厂把"role 由场景决定"封装掉——调用方永远不手写 `"user"` 字符串。
+- **role 和 source 是同一句话的两个视角**：`role` 给模型协议看（LLM API 只认 system/user/assistant/tool）；`source` 给领域逻辑看（渲染区分人话/模型话/插件话、审计追责、事件分类）。去掉 source，插件来源追踪和事件分类就断了。
+- **`content = List.copyOf(content)`** 是 record 不可变承诺的标配：防御性拷贝挡住外部持有原 List 改一把的隐患。
+- **sealed 的穷尽性**：`switch (block)` 漏一个变体编译不过——类型系统替你记住业务约定。ImageBlock 是后补的，补的瞬间所有 switch 报错提醒你逐个检查，这正是设计意图。
 
-### 异常分流表
+### 3.2 流式契约 —— ILlmRuntimePort 与 StreamChunk（domain）
 
-| 异常 | HTTP 出口 | 语义 |
-| --- | --- | --- |
-| IllegalArgumentException（校验失败） | `Response.invalidArgument` | 请求方的错 |
-| 其他 RuntimeException | `Response.internalError` | 系统的错 |
-| 模型流失败 | 不抛，进 `DTO.error` 字段 | 业务失败可携带部分结果 |
+**核心代码**（`domain/.../llm/adapter/port/ILlmRuntimePort.java`）：
 
-### 装配（infrastructure.config）
+```java
+public interface ILlmRuntimePort {
+    void registerAdapter(String provider, LlmAdapter adapter);   // 总闸上装插头
+    void unregisterAdapter(String provider);
+    List<LlmModelInfo> listModels(String provider);
+    LlmResolvedModelInfo resolveModel(String provider, String model);
+    Flow.Publisher<StreamChunk> stream(GenerateOptions options); // ← 领域唯一调模型的姿势
+}
+```
 
-`HarnessApplicationConfig`：`DeepSeekAdapter` Bean（base-url/api-key/model/context-window 从 `harness.llm.deepseek.*` 读）+ `ILlmRuntimePort` Bean（**注入 `List<LlmAdapter>` 自动收集容器里全部适配器**，逐个 registerAdapter——这个写法本身就是"新增渠道零改装配"）。
+```java
+// domain/.../llm/model/valobj/StreamChunk.java —— 流里 8 种水滴：
+public sealed interface StreamChunk permits
+        StreamChunk.BlockStart,       record BlockStart(int index, String blockType)
+        StreamChunk.TextDelta,        record TextDelta(int index, String text)
+        StreamChunk.ReasoningDelta,   // 思考过程增量（R1 类模型）
+        StreamChunk.ToolCallDelta,    // 工具参数 JSON 也是逐片吐的！
+        StreamChunk.BlockEnd,         record BlockEnd(int index, ContentBlock block)
+        StreamChunk.Usage,            record Usage(TokenUsage usage)
+        StreamChunk.Finish,           record Finish(FinishReason reason)
+        StreamChunk.Retry { ... }
+```
+
+**讲解**：
+
+- **为什么是 Publisher 不是 String**：① SSE 直通——第 03 站要来一片推一片，String 要攒一桶；② 背压——Subscriber 可 `request(n)`，2000 token 不灌爆内存；③ 惰性——订阅才发起 HTTP。
+- **FinishReason 是 ReactLoop 的路标**：`Stop`=说完；`MaxTokens`=被截断（第 04 章续写 4 次的依据）；`ToolCalls`=模型要调工具（继续循环的信号）；`Error`=失败。第 04 站的 turn 循环本质就是"看路标决定下一步"。
+- **`ToolCallDelta` 的存在最反直觉**：模型吐工具参数 JSON 也是一片一片的——所以下游必须有一个拼装器（3.3）。
+
+### 3.3 BlockAssembler —— 水滴攒水桶（domain，第一个真逻辑类）
+
+**核心代码**（`domain/.../llm/service/BlockAssembler.java`，测试 7 个全绿；主干）：
+
+```java
+public class BlockAssembler {
+    private static final class PartialBlock {
+        String blockType;
+        StringBuilder text = new StringBuilder();
+        String toolCallId, toolCallName;
+        ContentBlock block;          // BlockEnd 设置后冻结
+    }
+    private final Map<Integer, PartialBlock> partials = new LinkedHashMap<>();
+    private final List<Integer> order = new ArrayList<>();
+    private TokenUsage usage;
+    private FinishReason finish;
+
+    public void push(StreamChunk chunk) {
+        if (chunk instanceof StreamChunk.BlockStart bs) {
+            if (!partials.containsKey(bs.index())) { order.add(bs.index()); partials.put(bs.index(), new PartialBlock(bs.blockType())); }
+        } else if (chunk instanceof StreamChunk.TextDelta td) {
+            PartialBlock p = ensure(td.index(), "text");
+            if (p.block != null) return;          // first close wins：冻结后忽略迟到分片
+            p.text.append(td.text());
+        } else if (chunk instanceof StreamChunk.ToolCallDelta tcd) {
+            PartialBlock p = ensure(tcd.index(), "tool-call");   // delta 先于 BlockStart 到达也能接
+            if (tcd.id()   != null && !tcd.id().isEmpty())   p.toolCallId = tcd.id();
+            if (tcd.name() != null && !tcd.name().isEmpty()) p.toolCallName = tcd.name();
+            p.text.append(tcd.argumentsDelta());  // JSON 碎片在这里拼完整
+        } else if (chunk instanceof StreamChunk.BlockEnd be) {
+            PartialBlock p = ensure(be.index(), ...);
+            if (p.block != null) return;
+            p.block = be.block();                 // 成品块直接背书
+        } else if (chunk instanceof StreamChunk.Usage u) { this.usage = u.usage(); }
+          else if (chunk instanceof StreamChunk.Finish f) { this.finish = f.reason(); }
+    }
+
+    private PartialBlock ensure(int index, String blockType) {
+        PartialBlock p = partials.get(index);
+        if (p == null) { p = new PartialBlock(blockType); partials.put(index, p); order.add(index); }
+        return p;
+    }
+
+    public List<ContentBlock> blocks() {
+        List<ContentBlock> all = new ArrayList<>();
+        for (int index : order) all.add(assemble(partials.get(index), index));  // 按 order 输出
+        if (finish instanceof FinishReason.MaxTokens) {                          // 截断时残缺调用不可执行
+            return all.stream().filter(b -> !(b instanceof ToolCallBlock)).toList();
+        }
+        return all;
+    }
+
+    public FinishReason finish() { return finish != null ? finish : new FinishReason.Stop(); }
+    public Message message(MessageSource source) { ... }  // UUID + blocks() → assistant Message
+}
+```
+
+**讲解**：
+
+- **`ensure()` 是乱序防御的核心**：真实 SSE 可能 delta 比 BlockStart 先到。ensure 让"没见过的 index 现场建块"，内容一个字不丢。
+- **冻结语义**：BlockEnd 背书的成品块（模型自己确认的）优先于拼出来的；之后迟到的 delta 一律忽略——**first close wins**。
+- **空流设计决定（本站亮点）**：只有 Usage/Finish 时 `blocks()` 返回空表、`finish()` 保留语义。**不抛异常**——把"异常与否"编码进 FinishReason 让上层分流。事件溯源风格：可判断的状态优于抛出的异常。
+- **MaxTokens 丢 ToolCallBlock**：截断的工具调用参数必然残缺，执行它比不执行更危险。
+- **"无状态拼装器"**：每个请求 new 一个实例，不共享——并发安全靠隔离而不是锁。
+
+### 3.4 DeepSeekAdapter.translateSse —— 协议翻译（920 行中的主干）
+
+**核心代码**（`infrastructure/.../adapter/llm/deepseek/DeepSeekAdapter.java:604`，有同包桩测试验证）：
+
+```java
+private boolean translateSse(BufferedReader reader, SubmissionPublisher<StreamChunk> publisher) throws IOException {
+    int nextIndex = 0;
+    Integer textBlockIndex = null;
+    List<OpenBlock> openBlocks = new ArrayList<>();
+    // ... 首字节 10s 超时轮询：上游可能接受 stream=true 却永不吐数据 → return false 走非流式兜底
+    while ((line = reader.readLine()) != null) {
+        if (!line.startsWith("data:")) continue;            // SSE 空行/注释行直接跳过
+        String data = line.substring(5).trim();
+        if (data.equals("[DONE]")) {                        // 上游流结束标记
+            // 关闭所有开着的块：BlockEnd(block.toContentBlock()) 逐个 submit
+            if (pendingUsage != null) publisher.submit(new StreamChunk.Usage(pendingUsage));
+            FinishReason finish = pendingFinish != null ? pendingFinish : new FinishReason.Stop();
+            if (finish instanceof FinishReason.Stop && openBlocks.isEmpty()) {
+                finish = new FinishReason.Error(new LlmFailure(
+                        "model returned a completed response with no content",
+                        LlmErrorCodes.EMPTY_RESPONSE));     // ★ 空响应不装成功，就地编成 Error
+            }
+            publisher.submit(new StreamChunk.Finish(finish));
+            return true;
+        }
+        JsonNode chunk = objectMapper.readTree(data);       // 畸形 JSON → LlmAdapterException(MALFORMED_RESPONSE)
+        for (JsonNode choiceNode : chunk.path("choices")) {
+            JsonNode delta = choiceNode.path("delta");
+            String content = delta.path("content").asText(null);
+            if (content != null && !content.isEmpty()) {
+                if (textBlockIndex == null) {               // 首个文本增量：现场开块
+                    textBlockIndex = nextIndex++;
+                    openBlocks.add(new OpenBlock(textBlockIndex, "text"));
+                    publisher.submit(new StreamChunk.BlockStart(textBlockIndex, "text"));
+                }
+                // ... 累积进 OpenBlock 并 publisher.submit(new StreamChunk.TextDelta(textBlockIndex, content));
+            }
+            // reasoning_content / tool_calls 同构处理（各自开块、各自 Delta）
+        }
+    }
+    throw new LlmAdapterException("SSE payload stream ended without [DONE]", LlmErrorCodes.STREAM_CLOSED);
+}
+```
+
+**讲解**：
+
+- **一个循环干五件事**：行过滤（`data:` 前缀）、终止检测（`[DONE]`）、JSON 解析、块生命周期管理（BlockStart/Delta/BlockEnd 三段式）、元信息帧（Usage/Finish）。SSE 协议层与 OpenAI 协议层在这里被同时"翻译掉"。
+- **`SubmissionPublisher` 是生产者-消费者桥**（G2.4 口试错的，记牢）：`translateSse` 每解析一行 → `submit()` 一个 chunk；`stream()` 把 publisher 当 `Flow.Publisher` 返回；订阅它的是用例收流逻辑（本站）或 ReactLoopAgent（04 站）。**桥不关心水从哪来（哪家协议），只关心送给谁**。
+- **空响应就地编成 `Finish(Error)`** 与 3.3 的空流设计决定呼应：adapter 层就把"假成功"消灭，下游永远拿到诚实语义。
+- **首字节超时 + 非流式兜底（`doNonStreamFallback`）**：流式是优化不是信仰——上游不给流就退回一次性请求。
+- **验证方式**：同包桩测试喂 5 行假 SSE（`data: {...}` × 2 + `data: [DONE]`），断言 chunk 序列精确等于 `[BlockStart, TextDelta("你"), TextDelta("好"), BlockEnd(TextBlock("你好")), Finish(Stop)]`——SSE 这条命脉不联网也被验证。（测试用反射调私有方法：**不为可测性放宽生产代码访问级别**。）
+
+### 3.5 三层薄壳 + 收流模板 —— AgentUseCase（本站核心代码）
+
+**核心代码 ①（`case/.../agent/AgentUseCase.java`，收流主干）**：
+
+```java
+// channelCode 回落：请求没说用哪个渠道 → 用配置的默认。这是业务规则，所以放用例层
+String provider = StringUtils.isNotBlank(request.channelCode()) ? request.channelCode() : defaultProvider;
+GenerateOptions options = new GenerateOptions(provider, defaultModel, "medium",
+        List.of(userMessage), "user", null, 1.0, 192, null, sessionId, "", baseUrl, apiKey);
+
+var assembler = new BlockAssembler();
+var done = new CountDownLatch(1);
+var error = new AtomicReference<Throwable>();
+
+llmRuntimePort.stream(options).subscribe(new Flow.Subscriber<>() {
+    @Override public void onSubscribe(Flow.Subscription s) { s.request(Long.MAX_VALUE); }
+    @Override public void onNext(StreamChunk item) { assembler.push(item); }
+    @Override public void onError(Throwable t)    { error.set(t); done.countDown(); }
+    @Override public void onComplete()            { done.countDown(); }
+});
+try {
+    done.await();                       // ★ 订阅是异步的！不等多半返回空对象
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    error.compareAndSet(null, e);
+}
+
+// 错误三分流：谁错了、错成什么样，各有各的出口
+String errorMessage = null;
+FinishReason finishReason = assembler.finish();
+if (error.get() != null) {                                    // ① 订阅层异常（网络/中断）
+    errorMessage = "调用模型失败：" + error.get().getMessage();
+} else if (finishReason instanceof FinishReason.Error failed) {  // ② 端口/适配器编进流里的业务失败
+    errorMessage = "模型调用失败：" + failed.failure().message();
+} else if (assembler.blocks().isEmpty()) {                    // ③ 真空响应
+    errorMessage = "模型未返回任何内容";
+}
+return new AgentMessageResponseDTO(request.agentId(), sessionId, "idle", messages, null, errorMessage);
+```
+
+**核心代码 ②（`trigger/.../service/AgentApi.java`，异常翻译站）**：
+
+```java
+public Response<AgentMessageResponseDTO> sendMessage(AgentMessageRequestDTO request) {
+    return execute(() -> agentUseCase.sendMessage(request));
+}
+private <T> Response<T> execute(Supplier<T> action) {
+    try { return Response.success(action.get()); }
+    catch (IllegalArgumentException e) { return Response.invalidArgument(e.getMessage()); }  // 请求方的错
+    catch (RuntimeException e)         { return Response.internalError(e.getMessage()); }    // 系统的错
+}
+```
+
+**核心代码 ③（`infrastructure/.../config/HarnessApplicationConfig.java`，装配 3 行精髓）**：
+
+```java
+@Bean
+public ILlmRuntimePort llmRuntimePort(List<LlmAdapter> adapters) {   // 容器自动收集全部适配器
+    InMemoryLlmRuntimePort runtime = new InMemoryLlmRuntimePort();
+    adapters.forEach(a -> runtime.registerAdapter(a.providerId(), a));  // 新增渠道=加个 Bean，装配零改动
+    return runtime;
+}
+```
+
+**讲解**：
+
+- **收流模板五要素**：assembler（桶）、latch（同步桥）、error ref（跨线程带回异常）、`request(Long.MAX_VALUE)`（拉全量）、`await()`。**第一版忘 await → 返回永远空对象**——"subscribe 返回 ≠ 数据到了"是流式编程第一课。
+- **错误三分流的顺序有讲究**：订阅层异常（error ref）→ 流内业务失败（Finish(Error)）→ 真空响应。顺序错了会把人话吞成"模型未返回任何内容"——本次真实发生过（路由失败被空响应分支吞掉，`info:"provider"`/“模型未返回任何内容”差点盖住真话）。
+- **channelCode 回落为什么放用例层**：端口是"插座"，只负责插上递来的插头；"用户没递就递默认的"是业务决策。层次感 = 谁拥有哪类决策。
+- **DTO 翻译隔离**：ResponseDTO.messages 是 `List<Map<String,Object>>`（wire 格式），用例里 `toMessageMap()` 把 ContentBlock 翻成 `{"role","content"}`。**DTO 是协议对象，Message 是领域对象**——混用会让 case 和 trigger 互相污染（roadmap 坑第一条）。
+- **三层为什么不能砍**：Controller 管 HTTP（换 gRPC 只换它）；AgentApi 是 api 契约的实现 + 异常翻译站；UseCase 是业务决策与未来策略树的挂载点。每层薄到几乎透明——**薄是可替换性的代价**。
 
 ---
 
-## 本站踩坑总表（比答对更值钱）
+## 四、踩坑速查（10 条）
 
 | # | 坑 | 教训 |
 | --- | --- | --- |
-| 1 | Message 少 source 字段（javadoc 写了、record 没有） | **javadoc 会撒谎，签名不会**——侦察看 record 头 `rg -A 6` |
-| 2 | `contents` vs 原版 `content` | 能同名就同名，命名偏差让 diff 永远飘红 |
+| 1 | Message 少 source 字段（javadoc 写了、record 没有） | **javadoc 会撒谎，签名不会**——`rg -A 6` 看 record 头 |
+| 2 | `contents` vs 原版 `content` | 能同名就同名，否则 diff 永远飘红 |
 | 3 | MessageSource 想当然写成 enum | 别猜形状看原版：sealed interface + 嵌套 records |
-| 4 | `mvn -pl` 编译报"types 包不存在" | `-pl` 依赖走 ~/.m2；没 install 过必须 `-am`（also-make） |
-| 5 | 订阅后忘 await，返回空对象 | subscribe 返回 ≠ 数据到了；CountDownLatch 是流式转同步的桥 |
-| 6 | `IAgentUserCase` 拼写（Use/User）连错三次 | 接口名从原版抄准；重构趁早（Refactor→Rename），拖一次成本翻倍 |
-| 7 | AgentApi 直接依赖实现类 | 接口隔离断在最后一米：trigger 依赖 case 契约，不依赖实现 |
-| 8 | 920 行适配器零测试就宣称"完成" | **"写完了"和"验证过了"之间隔的那道坎，叫测试** |
-| 9 | javadoc 模板占位句（"处理push"） | 注释要写"为什么"；模板句不如不写 |
-| 10 | 失败路径 `info:"provider"`（异常消息碎渣当用户文案） | "可读错误"= 用户能看懂下一步做什么，不是异常 toString |
+| 4 | `mvn -pl` 报"types 包不存在" | `-pl` 依赖走 ~/.m2；没 install 过必须 `-am` |
+| 5 | 订阅后忘 await，返回空对象 | subscribe 返回 ≠ 数据到了；latch 是流式转同步的桥 |
+| 6 | `IAgentUserCase` 拼写连错三次 | 接口名抄准；Refactor→Rename 趁早，拖一次成本翻倍 |
+| 7 | AgentApi 注入实现类 | 接口隔离断在最后一米：trigger 依赖 case 契约 |
+| 8 | 920 行零测试宣称"完成" | **"写完了"≠"验证过了"，中间那道坎叫测试** |
+| 9 | javadoc 模板占位句 | 注释写"为什么"，模板句不如不写 |
+| 10 | 路由失败被空响应分支吞掉（`info:"provider"`） | 错误消息要答三问：出了什么事/为什么/下一步干嘛；分流顺序就是语义 |
 
 ---
 
-## 自测题（合上笔记能答才过关）
+## 五、自测 9 题
 
-1. 一条用户消息"查天气"在 types 里长什么样？四条消息怎么循环起来？（画出来）
-2. `ILlmRuntimePort.stream()` 为什么返回 `Flow.Publisher<StreamChunk>`？（三个理由）
-3. BlockAssembler 的空流为什么**不**抛异常？上层怎么区分"正常空"和"异常空"？
-4. SubmissionPublisher 是谁、桥接了谁和谁？（G2.4 口试错的，G2.6 必考）
-5. channelCode 和 provider 的区别与分工？什么时候开始分化？
-6. 为什么要绕 Controller→AgentApi→UseCase 三层而不直接调端口？
-7. 收流模板五要素？（assembler / latch / error ref / request(MAX) / await）
+1. 一条"查天气"消息在 types 里长什么样？四条消息怎么循环？（画）
+2. `stream()` 为什么返回 `Flow.Publisher<StreamChunk>`？三个理由
+3. BlockAssembler 空流为什么不抛异常？上层怎么区分"正常空"与"异常空"？
+4. SubmissionPublisher 桥接了谁和谁？（必考）
+5. channelCode 和 provider 的分工？什么时候分化？
+6. 三层薄壳为什么不能砍成一层？
+7. 收流模板五要素？
 8. DTO 的 messages 为什么是 `List<Map>` 不是 `List<Message>`？
-9. 无 key 时"可读错误"应该长什么样？在哪一层拦截最合适？
+9. 错误三分流的顺序为什么不能换？
 
 ---
 
-## 未竟事项 → 后续站
+## 六、未竟事项 → 去向
 
 | 事项 | 去向 |
 | --- | --- |
-| SSE 实时推流（sendMessageStreaming） | 第 03 站 |
-| 会话恢复 / 事件落库（SessionLog） | 第 03 站 |
-| ReactLoopAgent / Inbox / turn 循环 | 第 04 站 |
-| 策略树四节点（`AgentMessageFactory` 已就位未启用） | 第 05 站 |
-| channelCode ≠ provider（模型设置路由表） | 第 09 站 |
-| ImageBlock | 有图片需求时 |
-| ResolvedRetryPolicy 的真实使用 | 第 09 站 |
-| 无 key 前置校验的可读错误优化 | G2.6 收站 |
+| SSE 实时推流（本站的 latch 收流将被 SseEmitter 旁路取代） | 第 03 站 |
+| SessionEvent / SessionLog 事件溯源、会话恢复 | 第 03 站 |
+| ReactLoopAgent / Inbox / turn 循环（收流订阅者换人） | 第 04 站 |
+| 策略树四节点（AgentMessageFactory 已就位未启用） | 第 05 站 |
+| channelCode ≠ provider（harness_model_setting 路由表） | 第 09 站 |
+| ResolvedRetryPolicy 真实生效（retryingStream 已留挂点） | 第 09 站 |

@@ -9,6 +9,7 @@ import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.GenerateOptions;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmFailure;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.StreamChunk;
+import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.InMemorySessionEventStore;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -60,13 +61,13 @@ class AgentUseCaseTest {
         System.out.println(response);
     }
 
-    /** 构造一个不依赖 Spring 容器的用例实例；defaultModel 平时由 @Value 注入。 */
+    /** 构造一个不依赖 Spring 容器的用例实例：依赖构造器直传，配置字段用反射填。 */
     private static AgentUseCase useCaseWithPort(ILlmRuntimePort port) throws Exception {
-        AgentUseCase useCase = new AgentUseCase();
-        useCase.setBaseUrl("https://api.deepseek.com");
-        useCase.setApiKey("test-api-key");
-        useCase.setLlmRuntimePort(port);
+        AgentUseCase useCase = new AgentUseCase(port, new InMemorySessionEventStore());
+        setField(useCase, "baseUrl", "https://api.deepseek.com");
+        setField(useCase, "apiKey", "test-api-key");
         setField(useCase, "defaultModel", "deepseek-v4.1-flash");
+        setField(useCase, "defaultProvider", "deepseek");
         return useCase;
     }
 

@@ -12,6 +12,8 @@ import cn.xiaofuge.deepseek.harness.domain.llm.adapter.LlmAdapter;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.ResolvedRetryPolicy;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
+import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
+import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.InMemorySessionEventStore;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.InMemoryLlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapter;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapterOptions;
@@ -72,6 +74,15 @@ public class HarnessApplicationConfig {
             runtime.registerAdapter(adapter.providerId(), adapter);
         }
         return runtime;
+    }
+
+    /**
+     * 装配会话事件存储（Stage 03 内存版）。
+     * <p>第 07 站换成 JDBC 实现时，只改这一处 Bean，领域与用例零改动。</p>
+     */
+    @Bean
+    public ISessionEventStore sessionEventStore() {
+        return new InMemorySessionEventStore();
     }
 
 }
