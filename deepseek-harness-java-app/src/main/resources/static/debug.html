@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Harness Zero · 调试台</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 980px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 16px; margin-top: 24px; }
+  label { display: block; margin: 12px 0 4px; font-size: 13px; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+  textarea { min-height: 72px; }
+  button { margin-top: 10px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  #status { margin-left: 12px; font-size: 13px; opacity: .8; }
+  pre { background: rgba(127,127,127,.1); padding: 12px; overflow: auto; max-height: 360px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+  th, td { border: 1px solid rgba(127,127,127,.35); padding: 6px 8px; vertical-align: top; text-align: left; }
+  td pre { margin: 0; padding: 4px; background: none; max-height: none; }
+</style>
+</head>
+<body>
+<h1>Harness Zero · 调试台</h1>
+<p style="font-size:13px;opacity:.8">
+  走 <code>/api/agent/message</code>（一次性对话），然后从内存事件账本读 sessionLog。
+  事件只在 JVM 内存里，重启即失；这是临时调试页，不是第 14 站控制台。
+</p>
+
+<label for="agent">agentId</label>
+<input id="agent" value="learn-03">
+
+<label for="message">用户消息</label>
+<textarea id="message">用一句话解释什么是 ReAct 循环</textarea>
+
+<button id="send">发送</button><span id="status"></span>
+
+<h2>响应</h2>
+<pre id="response">（还没发请求）</pre>
+
+<h2>SessionLog 事件</h2>
+<button id="refresh">重新拉取</button>
+<table>
+  <thead><tr><th>seq</th><th>type</th><th>time</th><th>data</th></tr></thead>
+  <tbody id="events"><tr><td colspan="4">（还没有事件）</td></tr></tbody>
+</table>
+
+<script>
+let currentSessionId = null;
+const $ = (id) => document.getElementById(id);
+
+async function send() {
+  const payload = { agentId: $('agent').value.trim(), message: $('message').value };
+  $('status').textContent = '请求中…';
+  try {
+    const res = await fetch('/api/agent/message', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json();
+    $('response').textContent = JSON.stringify(body, null, 2);
+    if (body.code === '00000' && body.data && body.data.sessionId) {
+      currentSessionId = body.data.sessionId;
+      $('status').textContent = '完成，sessionId=' + currentSessionId;
+      await loadEvents();
+    } else {
+      $('status').textContent = '失败：' + (body.info || res.status);
+    }
+  } catch (e) {
+    $('status').textContent = '请求异常：' + e.message;
+  }
+}
+
+async function loadEvents() {
+  if (!currentSessionId) { $('status').textContent = '先发一条消息'; return; }
+  try {
+    const res = await fetch('/api/debug/sessions/' + encodeURIComponent(currentSessionId) + '/events');
+    const body = await res.json();
+    const rows = body.data || [];
+    const tbody = $('events');
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="4">（该 session 没有事件）</td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    for (const e of rows) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + e.seq + '</td><td>' + e.type + '</td><td>' + e.time + '</td><td></td>';
+      const td = tr.lastElementChild;
+      const pre = document.createElement('pre');
+      pre.textContent = e.data == null ? '—' : JSON.stringify(e.data, null, 2);
+      td.appendChild(pre);
+      tbody.appendChild(tr);
+    }
+    $('status').textContent = '事件 ' + rows.length + ' 条';
+  } catch (e) {
+    $('status').textContent = '拉事件失败：' + e.message;
+  }
+}
+
+$('send').addEventListener('click', send);
+$('refresh').addEventListener('click', loadEvents);
+</script>
+</body>
+</html>
