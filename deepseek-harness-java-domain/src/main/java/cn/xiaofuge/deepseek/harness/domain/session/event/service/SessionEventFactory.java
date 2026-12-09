@@ -54,7 +54,7 @@ public final class SessionEventFactory {
                 new SurfaceIntent(SurfaceOp.append(), null));
     }
 
-    /** 流式增量。kind: "text"（正文）/ "reasoning"（思考过程）。 */
+    /** 流式增量。kind: "text-delta"（正文）/ "reasoning-delta"（思考过程），取值对齐原版。 */
     public static SessionEvent.AssistantChunk assistantChunk(long turn, long step, String chunk, String kind) {
         return new SessionEvent.AssistantChunk(0, now(),
                 new AssistantChunkPayload(turn, step, chunk, kind));

@@ -2,6 +2,7 @@ package cn.xiaofuge.deepseek.harness.cases.agent;
 
 import cn.xiaofuge.deepseek.harness.api.dto.AgentMessageRequestDTO;
 import cn.xiaofuge.deepseek.harness.api.dto.AgentMessageResponseDTO;
+import cn.xiaofuge.deepseek.harness.api.dto.AgentToolCallEventResponseDTO;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.FinishReason;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.GenerateOptions;
@@ -30,11 +31,12 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
- * Agent 一次性对话用例（简化版）。
+ * Agent 对话用例（简化版）。
  *
- * <p>整个类就一个方法 {@link #sendMessage}，做五件事：</p>
+ * <p>两个入口共用同一条收流流程，做五件事：</p>
  * <ol>
  *   <li>校验参数，组装一条 user Message</li>
  *   <li>开一条会话事件日志（SessionLog），把"用户说话 / 轮次开始"记进去</li>
@@ -42,6 +44,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>收尾：记完整消息 + 轮次结束，一次性落进事件账本</li>
  *   <li>把 Message 翻译成 DTO 返回</li>
  * </ol>
+ * <p>{@link #sendMessage} 是阻塞版（sink 全为空操作）；
+ * {@link #sendMessageStreaming} 把正文/思考增量实时交给调用方，用于 SSE 推送。</p>
  *
  * <p>简化说明：原版这一层是"策略树入口"（AgentMessageFactory → 四个 Node），
  * 这里退化成一个大方法——把"事件从哪来、到哪去"看明白，比看懂策略树更重要。
@@ -70,7 +74,34 @@ public class AgentUseCase {
         this.sessionEventStore = sessionEventStore;
     }
 
+    /**
+     * 一次性对话：等模型答完再返回（非流式）。
+     * <p>与流式共用同一条收流流程，只是不关心中间增量，所以 sink 全给空操作。</p>
+     */
     public AgentMessageResponseDTO sendMessage(AgentMessageRequestDTO request) {
+        return sendMessageStreaming(request, delta -> { }, reasoning -> { }, toolCall -> { }, () -> { });
+    }
+
+    /**
+     * 流式对话：模型增量到达时立刻交给 sink，同时照常记事件、拼完整消息。
+     *
+     * <p>sink 契约（与 trigger 层 SSE 帧一一对应）：</p>
+     * <ul>
+     *   <li>{@code deltaSink}：正文文本增量 → {@code chunk} 帧</li>
+     *   <li>{@code reasoningSink}：思考过程增量 → {@code reasoning} 帧</li>
+     *   <li>{@code toolCallSink}：工具卡片事件，第 04 站接工具循环时触发</li>
+     *   <li>{@code finishSink}：本轮收流结束（含模型失败）、done 帧之前触发</li>
+     * </ul>
+     *
+     * <p>注意：本方法仍然阻塞到模型流结束才返回——"流式"体现在 sink 的实时回调，
+     * 而不是返回时机。调用方必须把它放到独立线程执行（见 AgentStreamApi）。</p>
+     */
+    public AgentMessageResponseDTO sendMessageStreaming(
+            AgentMessageRequestDTO request,
+            Consumer<String> deltaSink,
+            Consumer<String> reasoningSink,
+            Consumer<AgentToolCallEventResponseDTO> toolCallSink,
+            Runnable finishSink) {
         // ── 1. 校验 + 组装用户消息 ────────────────────────────────────
         if (StringUtils.isBlank(request.agentId()) || StringUtils.isBlank(request.message())) {
             throw new IllegalArgumentException("agentId、message不能为空");
@@ -88,7 +119,7 @@ public class AgentUseCase {
         sessionLog.append(SessionEventFactory.userMessage(turn, step, userMessage));  // 用户说了话
         sessionLog.append(SessionEventFactory.turnStart());                          // 一轮开始
 
-        // ── 3. 调模型，边收边记 ──────────────────────────────────────
+        // ── 3. 调模型：边收边记，边把增量推给 sink ────────────────────
         var assembler = new BlockAssembler();
         var done = new CountDownLatch(1);
         var error = new AtomicReference<Throwable>();
@@ -102,10 +133,16 @@ public class AgentUseCase {
             @Override
             public void onNext(StreamChunk item) {
                 assembler.push(item);
-                // 每个文本增量 = 一条 AssistantChunk 事件（这才是"打字过程"的可回放记录）
+                // 文本增量：既是事件日志里的"打字过程"，也是 SSE 的实时正文
                 if (item instanceof StreamChunk.TextDelta td && !td.text().isEmpty()) {
-                    sessionLog.append(SessionEventFactory.assistantChunk(turn, step, td.text(), "text"));
+                    sessionLog.append(SessionEventFactory.assistantChunk(turn, step, td.text(), "text-delta"));
+                    deltaSink.accept(td.text());
+                } else if (item instanceof StreamChunk.ReasoningDelta rd && !rd.text().isEmpty()) {
+                    // 思考过程单独走 reasoning 通道，不能混进正文气泡
+                    sessionLog.append(SessionEventFactory.assistantChunk(turn, step, rd.text(), "reasoning-delta"));
+                    reasoningSink.accept(rd.text());
                 }
+                // ToolCallDelta → toolCallSink：第 04 站拿到工具卡片 DTO 后再接
             }
 
             @Override
@@ -137,6 +174,9 @@ public class AgentUseCase {
         // 投影演示：事件流 → "界面该怎么变"。第 14 站前端就是消费这个产物
         List<SurfaceOp> ops = new SurfaceProjector().projectAll(sessionLog.events());
         log.info("session={} 事件数={} 渲染操作数={}", sessionId, sessionLog.size(), ops.size());
+
+        // 增量全部推完再通知调用方收尾：finish 帧必须排在 done 帧之前
+        finishSink.run();
 
         // ── 5. 领域对象 → 协议 DTO ───────────────────────────────────
         List<Map<String, Object>> messages = List.of(

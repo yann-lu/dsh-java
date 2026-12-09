@@ -9,15 +9,17 @@ import java.util.List;
 /**
  * 事件 → 前端操作的投影器（简化版，刻意不用设计模式）。
  *
- * <p>干什么：把"发生过什么"翻译成"界面该怎么变"。
- * 输入是一串事件，输出是 {@link SurfaceOp.Append} / {@link SurfaceOp.Replace}：</p>
+ * <p>只投影进入呈现面的事件（{@link SessionEvent#isSurfaceEvent()}），
+ * 输出 {@link SurfaceOp.Append} / {@link SurfaceOp.Replace}：</p>
  *
  * <pre>
  * UserMessage      → Append（画一个用户气泡）
- * AssistantChunk   → Append（往当前助手气泡追加文字，这就是打字机效果）
- * AssistantMessage → Replace（用完整消息替换掉增量累积的那段，纠正最终状态）
- * 其它事件          → 跳过（轮/步边界、Generic 等不是给人看的内容）
+ * AssistantMessage → Append（画一条完整助手消息）
+ * 其它事件          → 跳过（chunk 走 SSE 实时通道；轮/步边界、Generic 不是给人看的内容）
  * </pre>
+ *
+ * <p>为什么 chunk 不进投影：投影的是"回放时的渲染真相"，增量只是 SSE 的实时素材；
+ * 混在一起会把 reasoning 追加进助手气泡。原版同样把 ASSISTANT_CHUNK 排除在 surface 之外。</p>
  *
  * <p>为什么单独成类、不塞进 SessionLog：SessionLog 只负责"记事实"，投影负责"解释事实"。
  * 同一条事件流将来可以有多个投影（前端渲染、审计、统计），互不影响。</p>
@@ -31,18 +33,17 @@ public class SurfaceProjector {
      * 投影一条事件。返回 null 表示这条事件不产生界面变化。
      */
     public SurfaceOp project(SessionEvent event) {
+        if (!event.isSurfaceEvent()) {
+            return null;
+        }
         if (event instanceof SessionEvent.UserMessage) {
             return new SurfaceOp.Append();
         }
-        if (event instanceof SessionEvent.AssistantChunk) {
-            // 增量：追加到当前助手气泡（前端表现为逐字出现）
+        if (event instanceof SessionEvent.AssistantMessage) {
+            // chunk 不走投影，此处只需追加完整消息；Replace 留给后续工具卡片场景
             return new SurfaceOp.Append();
         }
-        if (event instanceof SessionEvent.AssistantMessage) {
-            // 完整消息：替换掉前面增量累积的内容，保证终态精确
-            return new SurfaceOp.Replace(0, Long.MAX_VALUE);
-        }
-        return null; // TurnStart / TurnEnd / StepStart / StepEnd / Generic：不是给人看的
+        return null; // TOOL_RESULT 等：第 04 站接入工具后补
     }
 
     /**

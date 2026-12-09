@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Harness Zero · SSE 流式测试台</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --border: rgba(127,127,127,.35);
+    --muted: rgba(127,127,127,.75);
+    --bg-soft: rgba(127,127,127,.09);
+  }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 1080px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  h2 { font-size: 15px; margin: 20px 0 8px; }
+  .hint { font-size: 13px; color: var(--muted); line-height: 1.7; }
+  label { display: block; margin: 12px 0 4px; font-size: 13px; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: inherit; }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  button { padding: 8px 16px; font: inherit; cursor: pointer; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-soft); color: inherit; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  #status { font-size: 13px; color: var(--muted); }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .stats b { color: inherit; font-weight: 600; }
+  pre { background: var(--bg-soft); padding: 12px; overflow: auto; border-radius: 6px; border: 1px solid var(--border); }
+  #answer { min-height: 120px; white-space: pre-wrap; }
+  #cursor { display: inline-block; width: 8px; height: 1em; background: currentColor; vertical-align: text-bottom; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #reasoning { color: var(--muted); min-height: 0; max-height: 160px; white-space: pre-wrap; }
+  #done { max-height: 240px; }
+  #raw { max-height: 420px; white-space: pre-wrap; font-size: 12px; }
+  .timeline { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow: auto; }
+  .tl-empty { color: var(--muted); font-size: 13px; }
+  .tl-row { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: center; font-size: 12px; }
+  .tl-time { color: var(--muted); text-align: right; white-space: nowrap; }
+  .tl-track { position: relative; height: 18px; border-radius: 3px; background: rgba(127,127,127,.08); overflow: hidden; }
+  .tl-bar { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 3px; opacity: .8; }
+  .tl-label { position: absolute; inset: 0; padding-left: 6px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+  th, td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; vertical-align: top; }
+  td pre { margin: 0; padding: 4px; background: none; border: none; max-height: none; }
+  .event-name { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Harness Zero · SSE 流式测试台</h1>
+<p class="hint">
+  走 <code>POST /api/agent/stream</code>。该接口是 POST，浏览器原生 <code>EventSource</code> 只支持 GET，
+  所以这里用 <code>fetch + ReadableStream</code> 手动解析 <code>event:</code> / <code>data:</code> 帧。
+  页面必须从应用本体打开（同源）：<code>http://localhost:8090/sse.html</code>。
+</p>
+
+<div class="row">
+  <div>
+    <label for="agent">agentId</label>
+    <input id="agent" value="learn-03">
+  </div>
+  <div>
+    <label for="channel">channelCode（可空，默认 deepseek）</label>
+    <input id="channel" placeholder="deepseek">
+  </div>
+</div>
+
+<label for="message">用户消息</label>
+<textarea id="message">用一句话解释什么是 ReAct 循环</textarea>
+
+<div class="actions">
+  <button id="send">发送 SSE 请求</button>
+  <button id="stop" disabled>中断</button>
+  <button id="eventsBtn" disabled>查看 SessionLog</button>
+  <span id="status">待发送</span>
+</div>
+
+<div class="stats">
+  <span>事件帧 <b id="eventCount">0</b></span>
+  <span>chunk 帧 <b id="chunkCount">0</b></span>
+  <span>首帧延迟 <b id="firstChunk">—</b></span>
+  <span>总耗时 <b id="elapsed">—</b></span>
+  <span>sessionId <b id="sessionId">—</b></span>
+</div>
+
+<h2>帧时间线（每帧距上一帧的间隔）</h2>
+<div id="timeline" class="timeline"><div class="tl-empty">（等待连接）</div></div>
+
+<h2>正文（chunk 帧实时拼接）</h2>
+<pre id="answer"><span id="cursor"></span></pre>
+
+<h2>思考过程（reasoning 帧）</h2>
+<pre id="reasoning">（没有 reasoning 帧）</pre>
+
+<h2>done 帧（完整对账数据）</h2>
+<pre id="done">（等待 done）</pre>
+
+<h2>SSE 原始事件流</h2>
+<pre id="raw">（等待连接）</pre>
+
+<h2>SessionLog 事件（完成后可从内存账本核对）</h2>
+<table>
+  <thead><tr><th>seq</th><th>type</th><th>time</th><th>data</th></tr></thead>
+  <tbody id="events"><tr><td colspan="4">（还没有事件）</td></tr></tbody>
+</table>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let abortController = null;
+let startedAt = 0;
+let firstChunkAt = null;
+let lastSessionId = null;
+let stoppedByUser = false;
+let lastEventAt = null;
+const TL_MAX_MS = 2000;
+const TL_COLORS = {
+  meta: '#4c8bf5', reasoning: '#8a8a8a', chunk: '#2fa36b',
+  finish: '#e08a2e', done: '#8e5cd9', error: '#d5484f',
+};
+
+function reset() {
+  abortController = new AbortController();
+  startedAt = performance.now();
+  firstChunkAt = null;
+  lastSessionId = null;
+  stoppedByUser = false;
+  lastEventAt = null;
+
+  $('status').textContent = '连接中…';
+  $('eventCount').textContent = '0';
+  $('chunkCount').textContent = '0';
+  $('firstChunk').textContent = '—';
+  $('elapsed').textContent = '—';
+  $('sessionId').textContent = '—';
+  $('answer').textContent = '';
+  $('answer').appendChild(cursorEl());
+  $('reasoning').textContent = '（没有 reasoning 帧）';
+  $('done').textContent = '（等待 done）';
+  $('raw').textContent = '（等待连接）';
+  $('timeline').innerHTML = '<div class="tl-empty">（等待连接）</div>';
+  $('events').innerHTML = '<tr><td colspan="4">（还没有事件）</td></tr>';
+  $('eventsBtn').disabled = true;
+  $('send').disabled = true;
+  $('stop').disabled = false;
+}
+
+function cursorEl() {
+  const el = document.createElement('span');
+  el.id = 'cursor';
+  return el;
+}
+
+/** 一行一行追加原始帧，方便肉眼核对 event/data 结构。 */
+function logRaw(name, data) {
+  const line = document.createElement('span');
+  line.textContent = '[' + ((performance.now() - startedAt) / 1000).toFixed(3) + 's] event: ' + name + '\n'
+    + (data ? 'data: ' + data + '\n' : '')
+    + '\n';
+  const raw = $('raw');
+  if (raw.textContent === '（等待连接）') raw.textContent = '';
+  raw.appendChild(line);
+  raw.scrollTop = raw.scrollHeight;
+}
+
+function applyChunk(content, index) {
+  if (firstChunkAt === null) {
+    firstChunkAt = performance.now();
+    $('firstChunk').textContent = (firstChunkAt - startedAt).toFixed(0) + ' ms';
+  }
+  $('answer').textContent += content;
+  $('answer').appendChild(cursorEl());
+  $('chunkCount').textContent = String(index + 1);
+}
+
+/** 把每帧的到达时间画成条形：宽度 = 距上一帧的间隔（2s 满格）。 */
+function renderTimeline(name, dataText) {
+  const now = performance.now();
+  const delta = lastEventAt === null ? now - startedAt : now - lastEventAt;
+  lastEventAt = now;
+
+  const timeline = $('timeline');
+  const empty = timeline.querySelector('.tl-empty');
+  if (empty) empty.remove();
+
+  const preview = (dataText || '').replace(/\s+/g, ' ').slice(0, 90);
+  const row = document.createElement('div');
+  row.className = 'tl-row';
+
+  const time = document.createElement('span');
+  time.className = 'tl-time';
+  time.textContent = '+' + Math.round(delta) + 'ms';
+
+  const track = document.createElement('div');
+  track.className = 'tl-track';
+
+  const bar = document.createElement('div');
+  bar.className = 'tl-bar';
+  bar.style.width = Math.max(2, Math.min(100, delta / TL_MAX_MS * 100)) + '%';
+  bar.style.background = TL_COLORS[name] || 'rgba(127,127,127,.6)';
+
+  const label = document.createElement('span');
+  label.className = 'tl-label';
+  label.textContent = name + (preview ? '  ' + preview : '');
+
+  track.append(bar, label);
+  row.append(time, track);
+  timeline.appendChild(row);
+  timeline.scrollTop = timeline.scrollHeight;
+}
+
+function applyEvent(name, dataText) {
+  let data = null;
+  if (dataText) {
+    try { data = JSON.parse(dataText); } catch { data = dataText; }
+  }
+  logRaw(name, dataText);
+  renderTimeline(name, dataText);
+  $('eventCount').textContent = String(Number($('eventCount').textContent) + 1);
+
+  if (name === 'meta') {
+    $('status').textContent = '已连接（meta agentId=' + (data && data.agentId) + '）';
+  } else if (name === 'chunk') {
+    applyChunk((data && data.content) || '', (data && data.index) || 0);
+    $('status').textContent = '流式中…';
+  } else if (name === 'reasoning') {
+    if ($('reasoning').textContent === '（没有 reasoning 帧）') $('reasoning').textContent = '';
+    $('reasoning').textContent += (data && data.content) || '';
+  } else if (name === 'finish') {
+    $('status').textContent = '收到 finish，等待 done…';
+  } else if (name === 'done') {
+    const d = data || {};
+    lastSessionId = d.sessionId || null;
+    $('sessionId').textContent = lastSessionId || '—';
+    $('elapsed').textContent = ((performance.now() - startedAt) / 1000).toFixed(2) + ' s';
+    $('done').textContent = JSON.stringify(d, null, 2);
+    if (d.error) {
+      $('status').textContent = '回合结束（带 error）：' + d.error;
+    } else {
+      $('status').textContent = '完成，messages=' + (d.messageCount ?? '?') + '，totalChunks=' + (d.totalChunks ?? '?');
+    }
+    $('eventsBtn').disabled = !lastSessionId;
+  } else if (name === 'error') {
+    $('status').textContent = 'SSE error：' + ((data && data.message) || dataText || 'unknown');
+  }
+}
+
+/**
+ * 解析一个 SSE 事件块：`event: name` + 一行或多行 `data:`。
+ * 以 `:` 开头的是注释帧（服务端 15s 心跳 :keepalive），忽略即可。
+ */
+function handleBlock(rawBlock) {
+  if (!rawBlock) return;
+  let event = 'message';
+  const dataLines = [];
+  for (const line of rawBlock.split('\n')) {
+    if (!line || line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? '' : line.slice(colon + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') event = value;
+    else if (field === 'data') dataLines.push(value);
+  }
+  if (dataLines.length || event !== 'message') applyEvent(event, dataLines.join('\n'));
+}
+
+async function send() {
+  const agentId = $('agent').value.trim();
+  const message = $('message').value;
+  const channelCode = $('channel').value.trim();
+
+  if (!agentId) { $('status').textContent = 'agentId 不能为空'; return; }
+  if (!message.trim()) { $('status').textContent = 'message 不能为空'; return; }
+
+  reset();
+  const payload = { agentId, message };
+  if (channelCode) payload.channelCode = channelCode;
+
+  try {
+    // 注意：fetch 要等到响应头回来才返回；SSE 服务端先返回 200 再持续写 body。
+    const response = await fetch('/api/agent/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+      body: JSON.stringify(payload),
+      signal: abortController.signal,
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error('HTTP ' + response.status + '：' + text.slice(0, 300));
+    }
+    if (!response.body) throw new Error('当前浏览器不支持流式响应（response.body 为空）');
+
+    $('status').textContent = '已建立连接，等待 meta…';
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      // SSE 帧以空行分隔；Spring 的 SseEmitter 用 LF，这里也兼容 CRLF。
+      buffer = buffer.replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        handleBlock(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) handleBlock(buffer);
+
+    if (!stoppedByUser && $('status').textContent.indexOf('完成') === -1
+        && $('status').textContent.indexOf('回合结束') === -1) {
+      $('status').textContent = '连接已关闭（未收到 done）';
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      $('status').textContent = '已中断连接（服务端可能仍会把本轮跑完）';
+    } else {
+      $('status').textContent = '请求失败：' + e.message;
+    }
+  } finally {
+    $('send').disabled = false;
+    $('stop').disabled = true;
+    abortController = null;
+  }
+}
+
+function stop() {
+  if (!abortController) return;
+  stoppedByUser = true;
+  abortController.abort();
+}
+
+async function loadEvents() {
+  if (!lastSessionId) return;
+  try {
+    const response = await fetch('/api/debug/sessions/' + encodeURIComponent(lastSessionId) + '/events');
+    const body = await response.json();
+    const rows = body.data || [];
+    const tbody = $('events');
+    tbody.textContent = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.textContent = '该 session 没有事件';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const event of rows) {
+      const tr = document.createElement('tr');
+      for (const text of [event.seq, event.type, event.time]) {
+        const td = document.createElement('td');
+        td.textContent = String(text);
+        tr.appendChild(td);
+      }
+      const td = document.createElement('td');
+      const pre = document.createElement('pre');
+      pre.textContent = event.data == null ? '—' : JSON.stringify(event.data, null, 2);
+      td.appendChild(pre);
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+  } catch (e) {
+    $('status').textContent = '拉取 SessionLog 失败：' + e.message;
+  }
+}
+
+$('send').addEventListener('click', send);
+$('stop').addEventListener('click', stop);
+$('eventsBtn').addEventListener('click', loadEvents);
+$('message').addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send();
+});
+</script>
+</body>
+</html>

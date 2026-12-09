@@ -9,12 +9,10 @@
 
 ## ⚡ 当前进度（新会话从这里接手）
 
-- **更新时间**：2026-11-27
-- **所在阶段**：第 02 站 · G2.1~G2.5 全部完成，**G2.6 收站中**
-- **里程碑**：2026-11-27 端到端首次打通——`POST /api/agent/message` 真调 DeepSeek 返回 assistant 文本
-- **完整笔记**：`docs/study-notes/stage-02.md`（已扩写为完整版：全站地图/收流模板/三层薄法/踩坑总表 10 条/自测 9 题）
-- **G2.6 待办**：①无 key 可读错误（当前 info:"provider" 不可读）②补 G2.4 SSE 桩测试 ③types 零 Spring 复查 ④mapping 登记 + tag `stage-02` + push
-- **给 AI 的接手指令**：收 G2.6 三项交付 → 全过则打 tag 关站 → 开第 03 站（SSE 与会话事件，读 `docs/rebuild-roadmap/03-sse-and-session-events.md`）
+- **更新时间**：2026-12-09
+- **所在阶段**：第 03 站已关站（tag `stage-03`），第 04 站准备开工
+- **里程碑**：SSE 流式对话 + 事件溯源闭环完成；复习笔记见 `docs/study-notes/stage-03.md`
+- **给 AI 的接手指令**：从第 04 站 G4.1 `ToolRegistry` 开始（读 `docs/rebuild-roadmap/04-react-loop-and-tools.md`），先建工具注册表，再执行器，最后 ReactLoopAgent
 
 ---
 
@@ -46,7 +44,8 @@
 | --- | --- | --- |
 | 01 | skeleton-and-boot | ✅ 已关站（tag `stage-01`） |
 | 02 | domain-model-and-llm | ✅ 已关站（tag `stage-02`，push 待网络恢复后补） |
-| 03 | sse-and-session-events | 🔨 进行中 |
+| 03 | sse-and-session-events | ✅ 已关站（tag `stage-03`） |
+| 04 | react-loop-and-tools | 🔨 进行中（G4.1 准备开工） |
 | 04~15 | （见 roadmap） | ⬜ 未开始 |
 
 ---
@@ -81,8 +80,8 @@
 - [x] **G3.1 事件契约** — ✅ 2026-12-01（用户自写 8 变体+payload 骨架；教练补齐：`isSurfaceEvent()/surfaceIntent()` 接口默认方法、`SurfaceEventType` 判定类、`SessionEventFactory`（seq 填 0 由 SessionLog 统一分配）；编译绿）
 - [x] **G3.2 SessionLog + 事件存储端口** — ✅ 2026-12-01（教练代写）：`SessionLog` 内存 WAL（synchronized 分配 seq + appendBatch + restore + 全量快照）；`ISessionEventStore` 端口（append/readAll/readAfter/listHeaders）+ `InMemorySessionEventStore`；坑：Java 17 不支持 switch 模式匹配（21 才有），改 instanceof 链
 - [x] **G3.3 事件接入用例 + SurfaceProjector + 链路简化** — ✅ 2026-12-01（事件轨接入 sendMessage：userMessage→turnStart→AssistantChunk×N→assistantMessage→turnEnd→appendBatch；SurfaceProjector 简化版（一个 project 方法+instanceof 链，无策略模式）；**链路大扫除**：删除 IAgentApi/AgentApi/IAgentUseCase/AgentMessageFactory 四个纯转发类，Controller 直接调 AgentUseCase，try/catch 收进 Controller；GenerateOptions 14 参数集中到 buildOptions 并逐行注释；测试同步改构造器注入，9 测试全绿）
-- [ ] **G3.4 SSE 端到端** — `AgentStreamApi`（SseEmitter(0) + meta/chunk/reasoning/finish/done/error + 15s keepalive + 60ms DeltaBatch）+ Controller `/api/agent/stream` + case 流式方法（deltaSink）
-- [ ] **G3.5 站点验收** — curl -N 五种帧顺序正确 + 事件 seq 单调 + mapping/journal 归档 + tag `stage-03`
+- [x] **G3.4 SSE 端到端** — ✅ 2026-12-08（`IAgentStreamApi` 契约 + `AgentStreamApi`（SseEmitter(0)、15s keepalive、60ms DeltaBatch、meta/chunk/reasoning/finish/done/error）+ Controller `/api/agent/stream` + 用例四 sink；curl 验收帧序正确、事件 seq 单调。**review 修正**：kind 对齐 `text-delta`/`reasoning-delta`；chunk 移出 surface（投影只留 UserMessage/AssistantMessage）；补 SessionLog 测试 5 个、流式用例断言 2 个。全量 23 测试绿）
+- [x] **G3.5 站点验收** — ✅ 2026-12-09（curl -N 五种帧顺序正确 + 事件 seq 单调 + `docs/study-notes/stage-03.md` 归档 + tag `stage-03`）
 
 ---
 
@@ -90,6 +89,7 @@
 
 | 日期 | 小目标 | 卡点/发现/学到什么 |
 | --- | --- | --- |
+| 2026-12-08 | G3.4 | **SSE 打通**：meta/reasoning/chunk/finish/done 帧序正确，70 条事件 seq 单调。Review 修掉两处语义问题：①chunk kind 必须用 `text-delta`/`reasoning-delta`（原版取值）；②chunk 不是 surface 事件——投影只保留完整消息，否则 reasoning 会被当正文追加进气泡。补 SessionLog 测试 5 个、流式用例断言 finish/reasoning/错误路径。|
 | 2026-11-27 | G2.5 | **端到端首次打通**：assistant 真实回复落地。核心坑：①订阅异步性——subscribe 返回≠数据到了，忘 await 返回永远空对象 ②接口隔离断在最后一米：AgentApi 注入实现类而非 IAgentUseCase ③拼写 User/Use 三连 ④异常消息碎渣（info:"provider"）≠ 可读错误。**事件：learning-journal.md 曾被误删，从 236b3fe 恢复——日志是存档点，commit 前别动它** |
 | 2026-11-26 | G2.4 | **"写完了"≠"验证过了"**：920 行适配器零测试。SubmissionPublisher 是协议无关的生产者-消费者桥（adapter 生产→桥→订阅者），口试三道 1错2半3不知道后补课 |
 | 2026-11-24 | G2.2 | **Maven reactor 教训**：`mvn -pl domain compile` 报"types 包不存在"——`-pl` 单模块模式下依赖从本地仓库 ~/.m2 解析，工程从未 install 过 → 必须带 `-am`（also-make 连带编译依赖模块）或先全量 install。**另有硬核知识**：工具调用的参数 JSON 也是流式逐片吐出的（ToolCallDelta 存在的原因） |
