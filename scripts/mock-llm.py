@@ -30,14 +30,16 @@ def sse(obj):
 
 
 def pick_tool_call(user_text):
-    """按关键词挑一个剧本，返回 (name, arguments_json_string)。"""
+    """按关键词挑一个剧本，返回 (name, arguments_json_string)；没有关键词则返回 None（纯聊天）。"""
     if "不存在" in user_text:
         return "fs_delete_everything", '{"path": "/"}'
     if "非法" in user_text or "坏参数" in user_text:
         return "fs_read", '{"path": '  # 故意残缺的 JSON
     if "shell" in user_text or "pwd" in user_text:
         return "shell_execute", '{"command": "pwd"}'
-    return "fs_read", '{"path": "/tmp/dsh-learn.txt"}'
+    if "读" in user_text or "总结" in user_text:
+        return "fs_read", '{"path": "/tmp/dsh-learn.txt"}'
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,13 +58,21 @@ class Handler(BaseHTTPRequestHandler):
 
         messages = body.get("messages", [])
         has_tools = bool(body.get("tools"))
-        has_tool_result = any(m.get("role") == "tool" for m in messages)
+
+        # 只看「本轮」：最后一条 user 消息之后的消息。
+        # 否则多轮对话里上一轮遗留的 role=tool 会让这一轮被误判成「工具已回填」，
+        # mock 就永远不会再调工具了。
+        last_user = -1
+        for i, m in enumerate(messages):
+            if m.get("role") == "user":
+                last_user = i
+        current_turn = messages[last_user + 1:] if last_user >= 0 else messages
+        has_tool_result = any(m.get("role") == "tool" for m in current_turn)
+
         user_text = ""
-        for message in reversed(messages):
-            if message.get("role") == "user":
-                content = message.get("content")
-                user_text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-                break
+        if last_user >= 0:
+            content = messages[last_user].get("content")
+            user_text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -77,9 +87,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(sse(chunk).encode("utf-8"))
             self.wfile.flush()
 
-        if has_tools and not has_tool_result:
+        tool_call = pick_tool_call(user_text) if has_tools and not has_tool_result else None
+
+        if tool_call is not None:
             # 第一次：模型决定调工具。参数故意分两帧发，顺带验证 BlockAssembler 的增量拼接
-            name, arguments = pick_tool_call(user_text)
+            name, arguments = tool_call
             call_id = "call_mock_1"
             send({"role": "assistant", "tool_calls": [{
                 "index": 0, "id": call_id, "type": "function",
@@ -90,14 +102,26 @@ class Handler(BaseHTTPRequestHandler):
             send({"tool_calls": [{"index": 0, "function": {"arguments": arguments[half:]}}]})
             send({}, "tool_calls")
         else:
-            # 第二次（或没给工具）：看到工具结果后给最终答复
+            # 第二次（或没给工具）：看到工具结果后给最终答复。
+            # 把「我收到了几条历史」也说出来——这是验收多轮复用的关键证据：
+            # 如果历史没带上，这里会明显小于预期。
             tool_output = ""
-            for message in reversed(messages):
+            for message in reversed(current_turn):
                 if message.get("role") == "tool":
                     tool_output = str(message.get("content", ""))[:200]
                     break
-            text = (f"根据工具结果，我看到：{tool_output}" if tool_output
-                    else "你好，我是本地 mock 模型，没有真实推理能力。")
+
+            user_count = sum(1 for m in messages if m.get("role") == "user")
+            prior = [str(m.get("content")) for i, m in enumerate(messages)
+                     if m.get("role") == "user" and i != last_user]
+
+            if tool_output:
+                text = f"根据工具结果，我看到：{tool_output}"
+            elif user_count > 1:
+                text = (f"我记得你之前说过：{' / '.join(prior)}"
+                        f"；这次是第 {user_count} 句。")
+            else:
+                text = "你好，我是本地 mock 模型，没有真实推理能力。"
             for char in text:
                 send({"content": char})
             send({}, "stop")

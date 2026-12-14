@@ -7,11 +7,11 @@
 
 | # | 阶段 | 验收命令（摘要） | 状态 |
 | --- | --- | --- | --- |
-| 01 | 骨架与启动 | `curl localhost:8090/actuator/health` → `UP` | [ ] |
-| 02 | 领域模型与 LLM | `POST /api/agent/message` 返回助手文本 | [ ] |
-| 03 | SSE 与事件日志 | `curl -N POST /api/agent/stream` 收到 `meta/chunk/done` | [ ] |
-| 04 | ReAct 与工具 | 让 Agent 读取一个文件并总结 | [ ] |
-| 05 | 策略树与提示词 | 同一接口走四节点，日志出现 `[Resolve]/[Intent]/[Dispatch]/[Collect]` | [ ] |
+| 01 | 骨架与启动 | `curl localhost:8090/actuator/health` → `UP` | [x] |
+| 02 | 领域模型与 LLM | `POST /api/agent/message` 返回助手文本 | [x] |
+| 03 | SSE 与事件日志 | `curl -N POST /api/agent/stream` 收到 `meta/chunk/done` | [x] |
+| 04 | ReAct 与工具 | 让 Agent 读取一个文件并总结 | [x] |
+| 05 | 策略树与提示词 | 同一接口走四节点，日志出现 `[Resolve]/[Intent]/[Dispatch]/[Collect]` | [x] |
 | 06 | 审批·Hook·沙箱 | `shell_execute` 挂起审批；`cd /` 被拒绝 | [ ] |
 | 07 | 持久化与回放 | 重启后继续对话，上下文还在 | [ ] |
 | 08 | 任务生命周期 | 提交任务 → 审批 → `COMPLETED` | [ ] |

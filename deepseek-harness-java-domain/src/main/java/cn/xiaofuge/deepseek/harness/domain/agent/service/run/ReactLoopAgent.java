@@ -86,10 +86,34 @@ public class ReactLoopAgent {
                           Consumer<String> deltaSink,
                           Consumer<String> reasoningSink,
                           ToolLifecycleListener listener) {
+        return run(template, template.system(), conversation, session, registry, executor,
+                deltaSink, reasoningSink, listener);
+    }
+
+    /**
+     * 跑完一轮，并指定本轮的 system 提示词。
+     *
+     * <p>为什么要单独传 system 而不是改 template：template 是「渠道配置」（provider/model/鉴权），
+     * 它在多轮之间不变；system 却每轮都可能不同——意图不同、cwd 不同。
+     * 把两者分开，模板才能被复用而不被污染。</p>
+     *
+     * <p>turn 号从事件账本里推出来（已有几个 turnEnd 就是第几轮），而不是写死 1。
+     * 这是多轮复用的前提：同一个 SessionLog 上第二轮如果还叫 turn=1，
+     * 事件回放就分不清哪条 assistant 属于哪一轮。</p>
+     */
+    public TurnResult run(GenerateOptions template,
+                          String systemPrompt,
+                          List<Message> conversation,
+                          SessionLog session,
+                          ToolRegistry registry,
+                          ToolCallExecutor executor,
+                          Consumer<String> deltaSink,
+                          Consumer<String> reasoningSink,
+                          ToolLifecycleListener listener) {
         List<Message> messages = new ArrayList<>(conversation);
         MessageSource.ModelMessageSource source =
                 new MessageSource.ModelMessageSource(template.provider(), template.model());
-        long turn = 1;
+        long turn = nextTurn(session);
 
         for (int step = 1; step <= MAX_STEPS; step++) {
             session.append(SessionEventFactory.stepStart(turn, step));
@@ -97,7 +121,7 @@ public class ReactLoopAgent {
             // ── Reason：请求模型（带工具清单 + 至今全部上下文）──────────
             BlockAssembler assembler = new BlockAssembler();
             String streamError = collectStream(
-                    withStep(template, messages, registry), assembler, session, turn, step,
+                    withStep(template, systemPrompt, messages, registry), assembler, session, turn, step,
                     deltaSink, reasoningSink);
 
             if (streamError != null) {
@@ -215,13 +239,14 @@ public class ReactLoopAgent {
     }
 
     /** 用本步的上下文与工具清单重建请求参数（其余配置沿用模板）。 */
-    private static GenerateOptions withStep(GenerateOptions template, List<Message> messages, ToolRegistry registry) {
+    private static GenerateOptions withStep(GenerateOptions template, String systemPrompt,
+                                            List<Message> messages, ToolRegistry registry) {
         return new GenerateOptions(
                 template.provider(),
                 template.model(),
                 template.reasoningEffort(),
                 messages,
-                template.system(),
+                systemPrompt == null ? template.system() : systemPrompt,
                 registry.schemas(),
                 template.temperature(),
                 template.maxTokens(),
@@ -231,6 +256,27 @@ public class ReactLoopAgent {
                 template.baseUrl(),
                 template.apiKey(),
                 template.protocol());
+    }
+
+    /**
+     * 下一轮的 turn 号 = 已有 turnEnd 数量 + 1。
+     *
+     * <p>从账本推导而不是由调用方传：调用方可能会算错（比如重试时忘了加），
+     * 而账本里的事件是既成事实，它不会撒谎。代价是每轮开头扫一遍事件列表——
+     * 一轮对话的事件量在千级，扫一遍可以忽略。</p>
+     *
+     * <p>public 是因为 Dispatch 节点写 userMessage 事件时也要用同一个 turn 号：
+     * 两处各算各的，一旦口径不同（比如一处算 turnEnd、一处算 turnStart），
+     * 事件回放就会把用户消息归到错误的轮次里。</p>
+     */
+    public static long nextTurn(SessionLog session) {
+        long completed = 0;
+        for (SessionEvent event : session.events()) {
+            if (event instanceof SessionEvent.TurnEnd) {
+                completed++;
+            }
+        }
+        return completed + 1;
     }
 
     private static List<ToolCallBlock> toolCallsOf(Message assistant) {

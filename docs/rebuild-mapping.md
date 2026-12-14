@@ -64,6 +64,13 @@
 | `domain/session/event/adapter/repository/ISessionEventStore` + `InMemorySessionEventStore` | 同名 | simplified | 端口 + 内存实现；第 07 站换 JDBC，领域/用例零改动 |
 | `domain/tool/adapter/ToolRegistry` | 同名 | simplified | 第 04 站：register / lookup / all + 默认 `schemas()`；去掉 `executionMode()`（并行判定暂不做） |
 | `domain/tool/adapter/InMemoryToolRegistry` + `CompositeToolRegistry` | 原版在 `domain/agent/service/run/tool` | simplified | 第 04 站并入 `domain/tool/adapter` 减少跳转；Composite 语义不变：lookup 先 local 后 shared，all() 中 local 覆盖 shared |
+| `domain/agent/model/entity/AgentRun` | 同名 | simplified | 第 05 站：实例壳（sessionId / SessionLog / cwd / 工具 / Phase / persistedSeq）。原版还有 Inbox、取消令牌、Maintenance 相位 |
+| `domain/agent/model/valobj/AgentIntent` | 同名 | same | 四类 CHAT / CODE_QUESTION / TASK_EXECUTION / CLARIFICATION |
+| `domain/agent/service/AgentRunRegistry` | `contract/inbound/AgentRunLifecycle` + 原版 Registry | simplified | 第 05 站：resolve / find / updateCwd / cancel / restore。`cancel` 不做线程中断（真取消在第 08 站） |
+| `domain/agent/service/AgentIntentClassifier` | 同名 | simplified | 正则四类；判定顺序「整句寒暄 → 动作 → 疑问 → 兜底」 |
+| `domain/agent/service/ConversationHistory` | 原版散在 run 里 | simplified | 第 05 站独立成类：事件账本 → 消息投影，含 `rebuildCompletedTurns`（截掉残缺轮次） |
+| `domain/agent/service/SystemPromptAssembler` | `ScopedSystemPromptAssembler` | simplified | 三段（身份/环境/意图）+ 可注册 section；原版的 sandboxRoots 注入留到 06 站 |
+| `domain/agent/service/run/ReactLoopAgent` | 同名 | simplified | 第 05 站增加 `systemPrompt` 参数与账本推导的 turn 号，支持跨轮复用 |
 
 ## 5. api 模块
 
@@ -75,10 +82,18 @@
 
 | 本仓库 | 原项目 | 状态 | 备注 |
 | --- | --- | --- | --- |
-| `cases/agent/AgentUseCase` | 同名 | simplified | 第 02 站薄用例：阻塞收流 + `BlockAssembler` 组装助手消息后直接返回 DTO；收流后按 `Finish(Error)` 把 `LlmFailure` 还原到 `DTO.error`（否则空块会被误判成“模型未返回任何内容”）；原版委托 `AgentMessageFactory` 策略树 |
-| `cases/agent/AgentUseCase#sendMessageStreaming` | 同名 | simplified | 第 03 站：签名与原版一致（request + `deltaSink` / `reasoningSink` / `toolCallSink` / `finishSink`）；增量到达时同时写 `AssistantChunk` 事件并推 sink；`sendMessage` 转为空 sink 的薄委托，两条入口共用同一条收流路径；`toolCallSink` 第 04 站接工具循环时才触发 |
-| `cases/agent/IAgentUseCase` | `IAgentUseCase` | temporary | 接口名多了 `r`，属未登记偏差；第 05 站接策略树时决定改名对齐还是保留 |
-| （其余待第 05 站起逐个登记） | | | |
+| `cases/agent/AgentUseCase` | 同名 | simplified | 第 05 站起退化为薄壳：校验 → 选管线 → `execute`；原版委托 `AgentMessageFactory` 策略树，本站现在也这样做了 |
+| `cases/agent/AgentUseCase#sendMessageStreaming` | 同名 | same | 第 03 站定签名（request + `deltaSink` / `reasoningSink` / `toolCallSink` / `finishSink`）；第 05 站起内部改为走流式管线，节点代码与阻塞形态完全共用 |
+| `cases/agent/AgentMessageFactory` | 同名 | simplified | 第 05 站：接线点（Resolve→Intent→Dispatch→Collect），阻塞/流式共用节点，差别只在 sink 有没有实体 |
+| `cases/agent/AgentResolveNode` | 同名 | simplified | 第 05 站：取/建实例、cwd 变更重建工具、RUNNING 提前拒绝。原版还负责从事件日志恢复实例 |
+| `cases/agent/AgentIntentNode` | 同名 | same | 第 05 站：正则分类 CHAT / CODE_QUESTION / TASK_EXECUTION / CLARIFICATION |
+| `cases/agent/AgentDispatchNode` | 同名 | simplified | 第 05 站：抢实例 → 写账本 → 重建历史 → 装配提示词 → 跑 ReAct；finally 放开实例。原版是投递 Inbox + kick 异步驱动 |
+| `cases/agent/AgentCollectNode` | 同名 | simplified | 第 05 站：只投影本轮、ToolCall/ToolResult 按 callId 配对、增量落库。原版用 `whenIdle().join()` 等异步回合结束 |
+| `cases/orchestration/StrategyHandler` + `AbstractStrategyRouter` | 同名 | same | 第 05 站：节点契约（null 继续 / 非 null 终止）+ `isEnd()`；基类把「下一个」固定成字段 |
+| `cases/orchestration/CasePipeline` | 同名 | simplified | 第 05 站：`of(name, root, contextFactory)` + `execute`；推进/日志/异常收敛/关闭上下文/32 步防环 |
+| `cases/orchestration/AgentMessageContext` | `AgentMessageDynamicContext` | simplified | 第 05 站：只留 agent/intent/template/turnResult + 四条 sink；原版的 approvalMode、sandboxRoots、attachSinks 留到 06 站 |
+| `cases/config/LlmRequestTemplateProvider` | 原版散在 AgentUseCase | simplified | 第 05 站抽出：渠道配置 → 请求模板，让节点保持零 Spring 注解 |
+| `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配 |
 
 ## 7. infrastructure 模块
 

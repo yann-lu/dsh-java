@@ -9,10 +9,10 @@
 
 ## ⚡ 当前进度（新会话从这里接手）
 
-- **更新时间**：2026-12-13
-- **所在阶段**：第 04 站已关站（tag `stage-04`）
-- **里程碑**：ReAct 循环跑通（模型 → 工具 → 结果回填 → 继续推理），SSE 有 step_break/tool_result 帧，事件账本记 tool/call + tool/result，36 个单测绿；复习笔记 `docs/study-notes/stage-04.md`
-- **给 AI 的接手指令**：第 05 站 case-pipeline-and-prompts（`docs/rebuild-roadmap/05-case-pipeline-and-prompts.md`）
+- **更新时间**：2026-12-14
+- **所在阶段**：第 05 站已关站（tag `stage-05`）
+- **里程碑**：Agent 有了生命周期——策略树四节点（Resolve/Intent/Dispatch/Collect）跑通，同一 `agentId` 跨轮复用同一 SessionLog 与会话 id，提示词按「身份 + 运行环境 + 意图」装配；全量 57 单测绿。方案 `docs/study-notes/stage-05-design.md`，归档 `docs/study-notes/stage-05.md`
+- **给 AI 的接手指令**：第 06 站 approval-hooks-sandbox（`docs/rebuild-roadmap/06-approval-hooks-sandbox.md`）
 
 ---
 
@@ -105,6 +105,13 @@
 - [x] **G4.5 ReactLoopAgent** — ✅ 2026-12-13（50 步上限；tool_call → 执行 → `role=tool` 回填 → 再请求；4 个单测）
 - [x] **G4.6 SSE 工具帧** — ✅ 2026-12-13（`step_break` / `tool_result`，发帧前 flush 正文合批）
 - [x] **G4.7 站点验收** — ✅ 2026-12-13（mock 模型上验证 fs_read / shell_execute / 工具不存在 / 非法 JSON 四条路径；真实 DeepSeek 配额耗尽，错误正确回填为 error 帧）
+
+- [x] **G5.1 编排骨架** — ✅ 2026-12-14（`StrategyHandler` + `AbstractStrategyRouter` + `CasePipeline` + `AgentMessageContext`）
+- [x] **G5.2 Agent 生命周期** — ✅ 2026-12-14（`AgentRun` + `AgentRunRegistry`；跨轮复用同一 SessionLog；cwd 变更重建工具；RUNNING 拒并发）
+- [x] **G5.3 提示词装配 + 意图分类** — ✅ 2026-12-14（`SystemPromptAssembler` 身份/环境/意图三段 + 可注册 section；`AgentIntentClassifier` 四类正则，动作优先于疑问）
+- [x] **G5.4 历史重建** — ✅ 2026-12-14（`ConversationHistory`：账本→消息投影；`rebuildCompletedTurns` 截掉崩在半路的残缺轮次）
+- [x] **G5.5 四个节点 + 工厂** — ✅ 2026-12-14（Resolve/Intent/Dispatch/Collect；阻塞与流式共用节点）
+- [x] **G5.6 站点验收** — ✅ 2026-12-14（四节点日志、同 agentId 同 sessionId、第二轮可见第一轮、cwd 切换生效、意图四类正确；新增 21 测试，全量 57 绿）
 
 ---
 

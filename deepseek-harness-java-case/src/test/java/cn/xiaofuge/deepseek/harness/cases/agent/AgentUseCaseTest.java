@@ -148,18 +148,8 @@ class AgentUseCaseTest {
     }
 
     private static AgentUseCase useCaseWithPort(ILlmRuntimePort port, InMemorySessionEventStore store) throws Exception {
-        AgentUseCase useCase = new AgentUseCase(port, store);
-        setField(useCase, "baseUrl", "https://api.deepseek.com");
-        setField(useCase, "apiKey", "test-api-key");
-        setField(useCase, "defaultModel", "deepseek-v4.1-flash");
-        setField(useCase, "defaultProvider", "deepseek");
-        return useCase;
-    }
-
-    private static void setField(AgentUseCase useCase, String name, Object value) throws Exception {
-        Field field = AgentUseCase.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(useCase, value);
+        return AgentUseCase.forTest(port, store, "https://api.deepseek.com", "test-api-key",
+                "deepseek-v4.1-flash");
     }
 
     private static AgentMessageRequestDTO request(String channelCode) {
