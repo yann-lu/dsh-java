@@ -12,7 +12,7 @@
 | 03 | SSE 与事件日志 | `curl -N POST /api/agent/stream` 收到 `meta/chunk/done` | [x] |
 | 04 | ReAct 与工具 | 让 Agent 读取一个文件并总结 | [x] |
 | 05 | 策略树与提示词 | 同一接口走四节点，日志出现 `[Resolve]/[Intent]/[Dispatch]/[Collect]` | [x] |
-| 06 | 审批·Hook·沙箱 | `shell_execute` 挂起审批；`cd /` 被拒绝 | [ ] |
+| 06 | 审批·Hook·沙箱 | `shell_execute` 挂起审批；`cd /` 被拒绝 | [x] |
 | 07 | 持久化与回放 | 重启后继续对话，上下文还在 | [ ] |
 | 08 | 任务生命周期 | 提交任务 → 审批 → `COMPLETED` | [ ] |
 | 09 | 模型设置与路由 | 切换 active 渠道后对话使用新模型 | [ ] |

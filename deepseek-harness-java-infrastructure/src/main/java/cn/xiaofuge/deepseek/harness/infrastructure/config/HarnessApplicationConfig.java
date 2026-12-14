@@ -2,18 +2,22 @@ package cn.xiaofuge.deepseek.harness.infrastructure.config;
 
 import java.util.List;
 
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.LlmAdapter;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.ResolvedRetryPolicy;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.InMemorySessionEventStore;
+import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.InMemoryLlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapter;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapterOptions;
@@ -23,11 +27,12 @@ import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DirectSe
  * 基础设施装配配置。
  * <p>
  * 职责：把领域层端口与基础设施实现绑定，为触发层/用例层提供可注入的运行时依赖。
- * 当前阶段只装配「一次性对话」所需的大模型运行时：DeepSeek 适配器 + 内存路由表。
+ * 当前阶段装配：大模型运行时、会话事件存储、以及第 06 站的审批矩阵 / 审批中转站 / Hook 注册表。
  *
  * @author luyan
  */
 @Configuration
+@EnableConfigurationProperties({ApprovalSettings.class, SandboxSettings.class})
 public class HarnessApplicationConfig {
 
     /**
@@ -83,6 +88,38 @@ public class HarnessApplicationConfig {
     @Bean
     public ISessionEventStore sessionEventStore() {
         return new InMemorySessionEventStore();
+    }
+
+    /**
+     * 权限矩阵：从 {@code harness.approval.required-tools} 读出「哪些工具需要问人」。
+     *
+     * <p>做成 Bean 而不是在注册表里直接读配置，是为了让注册表（领域服务）保持
+     * 零 Spring：它只认识 {@link PermissionMatrix} 这个值对象，
+     * 单测里直接 {@code new PermissionMatrix(Set.of("shell_execute"))} 就能用。</p>
+     */
+    @Bean
+    public PermissionMatrix permissionMatrix(ApprovalSettings settings) {
+        return PermissionMatrix.of(settings.requiredTools());
+    }
+
+    /**
+     * 审批中转站。必须是<b>单例</b>：Agent 线程在那里挂起，HTTP 线程在另一边裁决，
+     * 两个线程必须看到同一张待办表。
+     */
+    @Bean
+    public RuntimeApprovalBroker runtimeApprovalBroker(ApprovalSettings settings) {
+        return new RuntimeApprovalBroker(settings.runtimeTimeoutMs());
+    }
+
+    /**
+     * Hook 注册表。单例、无状态（只存一组 handler），所有会话共享。
+     *
+     * <p>现在没有任何 handler；第 12 站的插件会在启动时往这里注册。
+     * 空注册表的行为是「全部放行」，所以现在挂上去对第 05 站没有影响。</p>
+     */
+    @Bean
+    public HookService hookService() {
+        return new HookService();
     }
 
 }

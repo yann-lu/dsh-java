@@ -4,6 +4,11 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentRunRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
+import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
+import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxMode;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -27,10 +32,17 @@ public class AgentServiceConfig {
      *
      * <p>必须是<b>单例</b>：它的存在意义就是跨请求保存实例。如果每个请求 new 一个，
      * 多轮对话就退化成第 04 站的样子——每轮都是新的 SessionLog。</p>
+     *
+     * <p>第 06 站起它还要拿到审批矩阵、审批中转站、Hook 注册表和默认沙箱模式：
+     * 这些都是「工具环境」的组成部分，跟着实例一起装配。</p>
      */
     @Bean
-    public AgentRunRegistry agentRunRegistry() {
-        return new AgentRunRegistry();
+    public AgentRunRegistry agentRunRegistry(PermissionMatrix permissionMatrix,
+                                            RuntimeApprovalBroker approvalBroker,
+                                            HookService hookService,
+                                            @Value("${harness.sandbox.default-mode:WORKSPACE_WRITE}") String sandboxMode) {
+        return new AgentRunRegistry(null, permissionMatrix, approvalBroker, hookService,
+                SandboxMode.from(sandboxMode));
     }
 
     @Bean

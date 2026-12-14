@@ -71,12 +71,23 @@
 | `domain/agent/service/ConversationHistory` | 原版散在 run 里 | simplified | 第 05 站独立成类：事件账本 → 消息投影，含 `rebuildCompletedTurns`（截掉残缺轮次） |
 | `domain/agent/service/SystemPromptAssembler` | `ScopedSystemPromptAssembler` | simplified | 三段（身份/环境/意图）+ 可注册 section；原版的 sandboxRoots 注入留到 06 站 |
 | `domain/agent/service/run/ReactLoopAgent` | 同名 | simplified | 第 05 站增加 `systemPrompt` 参数与账本推导的 turn 号，支持跨轮复用 |
+| `domain/tool/service/RuntimeApprovalGate` | 同名 | simplified | 第 06 站：`check` 同步阻塞 + `requiresApproval` 预判 + `allowAll()`；去掉原版的 `ask()` 默认方法与 CANCEL 独立决策 |
+| `domain/tool/service/MatrixRuntimeApprovalGate` | 同名 | simplified | 第 06 站：矩阵 + 会话放行集合 + 模式；`askHandler` 为 null 时 DENY（原版同样防御） |
+| `domain/tool/service/PermissionMatrix` | `task/permission` 端口 + VO + 实现 | simplified | 第 06 站压成一个 record；读配置在装配层，不做端口 |
+| `domain/agent/model/valobj/ApprovalMode` | `ApprovalModeVO` | simplified | 第 06 站三档；不认识的取值回落到 REQUEST_APPROVAL |
+| `domain/agent/service/run/RuntimeApprovalBroker` | 同名 | simplified | 第 06 站：待办 Map + `CompletableFuture` 阻塞等待；新增 `resolveSession` 批量裁决；去掉日志与 gateway 接口 |
+| `domain/tool/hook/*` | `domain/hooks/*`（`IHookService`、`HookDialect`、`CommandHook`、`HookMatcher`、`HookOutputMerger`、`LocalShellHookRunner`、`CompositeHookService`） | simplified | 第 06 站只留 `HookPoint`/`HookDecision`/`HookEvent`/`HookOutcome`/`HookHandler`/`HookService`；砍掉协议方言与命令行执行器，保留「函数式注册 + 任一拦截 + fail-closed」 |
+| `domain/tool/sandbox/SandboxMode` + `SandboxPolicy` | `domain/sandbox/*`（策略服务 + 请求/响应 VO + ExtraRoots 注册表） | simplified | 第 06 站：模式 + 可写根两样数据，判定直接进工具 |
+| `domain/tool/shell/ShellRunner` + `LocalShellRunner` + `ShellResult` | `IShellExecutor` + `LocalShellExecutor` | simplified | 第 06 站抽出端口：本机/远程沙箱可替换；去掉 token 级流式与取消 |
+| `domain/tool/shell/DangerousCommandGuard` | 同名 | simplified | 第 06 站：内置规则略少，额外规则大小写不敏感 |
+| `domain/tool/service/ToolCallExecutor` | 同名 | simplified | 第 06 站加入 PRE/POST Hook 与审批门禁（顺序：查工具→解析→Hook→审批→执行→POST）；仍为串行、无并行调度与产物登记 |
 
 ## 5. api 模块
 
 | 本仓库 | 原项目 | 状态 | 备注 |
 | --- | --- | --- | --- |
 | `api/stream/IAgentStreamApi` | 同名 | same | 契约：`SseEmitter sendMessageStreaming(request)`；trigger 依赖接口，实现留在 `trigger.service.stream` |
+| `api/dto/PendingApprovalDTO` | `PendingApprovalResponseDTO` | simplified | 第 06 站：待办视图（审批 id/session/工具/摘要/参数/时间） |
 
 ## 6. case 模块
 
@@ -93,13 +104,14 @@
 | `cases/orchestration/CasePipeline` | 同名 | simplified | 第 05 站：`of(name, root, contextFactory)` + `execute`；推进/日志/异常收敛/关闭上下文/32 步防环 |
 | `cases/orchestration/AgentMessageContext` | `AgentMessageDynamicContext` | simplified | 第 05 站：只留 agent/intent/template/turnResult + 四条 sink；原版的 approvalMode、sandboxRoots、attachSinks 留到 06 站 |
 | `cases/config/LlmRequestTemplateProvider` | 原版散在 AgentUseCase | simplified | 第 05 站抽出：渠道配置 → 请求模板，让节点保持零 Spring 注解 |
-| `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配 |
+| `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配。第 06 站给 Registry 注入审批矩阵/Broker/Hook/沙箱模式 |
 
 ## 7. infrastructure 模块
 
 | 本仓库 | 原项目 | 状态 | 备注 |
 | --- | --- | --- | --- |
-| `infrastructure/config/HarnessApplicationConfig` | 同名 | simplified | 第 02 站：只装配 `deepSeekAdapter` + `llmRuntimePort`（把容器内所有 `LlmAdapter` Bean 按 `providerId` 注册进内存路由）；原版还注册 openai/ollama 适配器、`LlmAdapterFactory`、`ChannelPresets` 渠道路由与 fallbackFactory，留到 09 站 |
+| `infrastructure/config/HarnessApplicationConfig` | 同名 | simplified | 第 02 站：只装配 `deepSeekAdapter` + `llmRuntimePort`（把容器内所有 `LlmAdapter` Bean 按 `providerId` 注册进内存路由）；原版还注册 openai/ollama 适配器、`LlmAdapterFactory`、`ChannelPresets` 渠道路由与 fallbackFactory，留到 09 站。第 06 站加 `PermissionMatrix` / `RuntimeApprovalBroker` / `HookService` 三个 Bean |
+| `infrastructure/config/ApprovalSettings` + `SandboxSettings` | 原版散在 `@Value` 与 Port 里 | simplified | 第 06 站：`@ConfigurationProperties` 绑定 `harness.approval.*` / `harness.sandbox.*`；列表配置不用 `@Value` |
 
 ## 8. trigger 模块
 
@@ -108,6 +120,7 @@
 | `trigger/http/AgentController` | 同名 | simplified | `POST /message`（`Response<DTO>`）+ `POST /stream`（`SseEmitter`，`produces=text/event-stream`）；原版经 `IAgentApi` / `IAgentStreamApi` 两层门面，本仓库用例直调、流式走同名 `IAgentStreamApi` 接口 |
 | `trigger/service/stream/AgentStreamApi` | 同名 | simplified | 第 03 站：实现同名 `IAgentStreamApi`；`SseEmitter(0)` + 15s `:keepalive` + 60ms `DeltaBatch` 合批；帧名 `meta` / `chunk` / `reasoning` / `finish` / `done` / `error` 与原版一致；原版经 `IAgentApi` 门面调用例，本仓库直接调 `AgentUseCase`；`done` 暂未做“当前回合裁剪”（原版 `DonePayloads`，见差异笔记） |
 | `trigger/service/stream/DeltaBatch` | 同名 | same | 60ms 时间窗合批，锁内发送保证分片顺序；无后台线程，收尾由调用方 `flush()` |
+| `trigger/http/RuntimeApprovalController` | `trigger/http/command/RuntimeApprovalController` + `HarnessApproval*` 两套 | simplified | 第 06 站：`GET /api/harness/approvals/pending` + `POST /api/harness/approvals/{idOrSessionId}/resolve`；path 参数兼容审批 id 与会话 id，body 兼容 `verdict`/`decision` 与连字符写法；砍掉提交期审批的 Controller/Service/API 门面 |
 | （其余待第 03 站起逐个登记） | | | |
 
 ## 9. app 模块
@@ -130,6 +143,7 @@
 | types POM 无 SCM/licenses/developers/发布插件注释 | 有 | 原作者的中央仓库发布管道，与架构无关 | 永久省略 |
 | app POM 无 sample-tools-plugin 依赖及 JAR 拷贝执行 | 有 | 同 plugins 模块，第 12 站内容 | 第 12 站补 |
 | `static/` 目录为空 | 有控制台页面 | 控制台是第 14 站实现内容 | 第 14 站自己写 |
+| 审批 REST 两个端点 | 提交期审批 + 运行期审批各一套 API/Controller/Service | 本站只有运行期审批（工具执行前挂起）；提交期审批要等第 08 站有任务对象才有意义 | 第 08/15 站按需补 |
 
 ---
 
@@ -144,3 +158,6 @@
 | 03 | `trigger/.../AgentStreamApi#sendDone` | `done` 直接带本回合全部 `messages` + `messageCount` + `totalChunks` | 原版 `DonePayloads` 只取当前回合消息，完整历史另有查询接口兜底 | 本仓库 `sessionId` 每请求新建，`messages` 天然只有本轮；第 04/05 站会话复用后必须补“当前回合裁剪”，否则长对话 `done` 会随轮次线性膨胀 |
 | 03 | `case/.../AgentUseCase` chunk kind | 初版用 `text` / `reasoning`，已对齐为 `text-delta` / `reasoning-delta` | 原版 `text-delta` / `reasoning-delta` | payload 语义要对齐，否则第 04/14 站消费方还得再做一层映射 |
 | 03 | `SurfaceProjector` / `SurfaceEventType` | 初版把 chunk 当 surface 事件并逐片 Append；修正后只投影 USER_MESSAGE / ASSISTANT_MESSAGE，chunk 走 SSE | 原版同样把 chunk 排除在 surface 之外 | chunk 是实时通道素材，不是回放渲染真相；混在一起会把 reasoning 追加进助手气泡 |
+| 06 | 沙箱判定 | 放在 `ShellExecuteTool` / `FsWriteTool` 内部（`SandboxPolicy` 注入） | 原版是 `SandboxedShellExecutor` / `SandboxedFsService` 包装本地实现 | 工具是动作发起者，判定放这里少一层跳转；代价是每个工具自己记得调用，漏一个就是洞——所以策略对象必须随工具一起构造，不能事后 set |
+| 06 | 审批阻塞点 | `gate.check()` 在派发线程上同步阻塞，工具执行才进超时线程池 | 原版在 `ToolCallExecutor.checkApproval` 里同步调用 gate，结构一致 | 审批等待不能算进工具超时，否则「等人 10 分钟」会被 120s 工具超时打断 |
+| 06 | Hook 方言 | 只支持 Java 函数注册 | 原版支持 Claude Code / DSH 两套 JSON 协议方言与命令行 Hook | 我们还没有外部脚本生态；等第 12 站插件 SPI 起来后，在 `HookHandler` 上包一层协议适配即可，接口不用改 |

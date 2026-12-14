@@ -1,7 +1,10 @@
 package cn.xiaofuge.deepseek.harness.domain.agent.model.entity;
 
+import cn.xiaofuge.deepseek.harness.domain.agent.model.valobj.ApprovalMode;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionLog;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.ToolRegistry;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.MatrixRuntimeApprovalGate;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.RuntimeApprovalGate;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.ToolCallExecutor;
 
 import java.nio.file.Path;
@@ -48,6 +51,15 @@ public class AgentRun {
     private ToolCallExecutor executor;
     private String approvalMode;
     private Phase phase = Phase.IDLE;
+
+    /**
+     * 本会话的审批门禁（第 06 站）。
+     *
+     * <p>它必须<b>跟着实例走</b>而不是全局一个：门禁内部记着「本会话已放行哪些工具」，
+     * 全局共享会让 A 会话点了「本会话放行」，B 会话跟着受益。可为空——没有审批配置时
+     * 执行器用 allowAll。</p>
+     */
+    private RuntimeApprovalGate approvalGate;
 
     /**
      * 已落进 {@code ISessionEventStore} 的最大 seq。
@@ -134,7 +146,24 @@ public class AgentRun {
         this.executor = newExecutor;
     }
 
+    public RuntimeApprovalGate approvalGate() {
+        return approvalGate;
+    }
+
+    public void approvalGate(RuntimeApprovalGate gate) {
+        this.approvalGate = gate;
+    }
+
+    /**
+     * 应用请求里的审批模式。
+     *
+     * <p>模式本身存在 {@link MatrixRuntimeApprovalGate} 里，这里同步一份给调试/回放看。
+     * 只对矩阵门禁有意义——allowAll 没有「模式」可言。</p>
+     */
     public void configureApprovalMode(String mode) {
         this.approvalMode = mode;
+        if (approvalGate instanceof MatrixRuntimeApprovalGate matrixGate) {
+            matrixGate.setApprovalMode(ApprovalMode.from(mode));
+        }
     }
 }

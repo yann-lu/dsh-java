@@ -11,6 +11,10 @@ import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPa
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.service.SessionEventFactory;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.ToolRegistry;
+import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookEvent;
+import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookOutcome;
+import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookPoint;
+import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -26,19 +30,27 @@ import java.util.concurrent.TimeoutException;
 /**
  * 工具执行链：把模型吐的一个 tool_call 变成一条可回填的结果。
  *
- * <p>四件事，严格按这个顺序：</p>
- * <ol>
- *   <li>记 {@code ToolCall} 事件 + 通知 listener（界面先出卡片）</li>
- *   <li>解析 arguments 字符串 → Map</li>
- *   <li>按 name 找工具 → 在带超时的线程里执行</li>
- *   <li>记 {@code ToolResult} 事件 + 通知 listener，返回 {@link ToolResultBlock}</li>
- * </ol>
+ * <p>第 06 站起，执行前多了三道闸，顺序<b>有意如此</b>：</p>
+ * <pre>
+ *   查工具 → 解析参数 → PRE Hook → 审批门禁 → 真正执行 → POST Hook
+ * </pre>
+ * <ul>
+ *   <li>查工具/解析参数在最前：后面所有闸都需要「名字 + 参数」，而且这两步失败
+ *       根本不该去打扰人；</li>
+ *   <li>PRE Hook 在审批之前：自动化规则能判的事情，不必占用人的注意力。
+ *       Hook 拦了就直接回填原因，模型可以换个方式；</li>
+ *   <li>审批在最后一道：它最慢（可能要等人），只在真要被拦住时才付这个代价；</li>
+ *   <li>POST Hook 只观察，不改变结果——它跑在结果已成事实之后，改了会破坏事件账本。</li>
+ * </ul>
  *
- * <p><b>关键：任何一步失败都不抛异常。</b>工具不存在、参数非法、超时、工具内部报错，
- * 全部打包成一条 error=true 的结果回填给模型，让模型自己调整下一轮。
+ * <p><b>关键：任何一步失败都不抛异常。</b>工具不存在、参数非法、Hook 拦截、审批拒绝、
+ * 超时、工具内部报错，全部打包成一条 error=true 的结果回填给模型，让模型自己调整下一轮。
  * 抛异常会把整个会话炸掉，而模型的幻觉工具名是常态。</p>
  *
- * <p>简化说明：原版有 {@code ToolArgumentsParser} 端口 + Hook 链 + 并行调度；
+ * <p>两条可插拔缝：{@link RuntimeApprovalGate}（谁放行）与 {@link HookService}（规则）。
+ * 执行器只认接口，不认识权限矩阵、Broker、REST——这是本轮「简化但不丢扩展点」的核心。</p>
+ *
+ * <p>简化说明：原版有 {@code ToolArgumentsParser} 端口、并行调度、产物登记；
  * 这里直连 Jackson，串行执行。</p>
  *
  * @author luyan
@@ -51,6 +63,12 @@ public class ToolCallExecutor {
     private final ExecutorService worker;
     private final long timeoutMs;
 
+    /** 可空：为空时等价 allowAll。装配层按会话注入。 */
+    private volatile RuntimeApprovalGate approvalGate = RuntimeApprovalGate.allowAll();
+
+    /** 可空：为空时没有任何 Hook。 */
+    private volatile HookService hookService;
+
     public ToolCallExecutor(ToolRegistry registry, SessionLog session, long timeoutMs) {
         this.registry = registry;
         this.session = session;
@@ -61,6 +79,15 @@ public class ToolCallExecutor {
             thread.setDaemon(true);
             return thread;
         });
+    }
+
+    /** 注入审批门禁；传 null 表示恢复「全部放行」。 */
+    public void setApprovalGate(RuntimeApprovalGate gate) {
+        this.approvalGate = gate == null ? RuntimeApprovalGate.allowAll() : gate;
+    }
+
+    public void setHookService(HookService hookService) {
+        this.hookService = hookService;
     }
 
     /**
@@ -78,7 +105,7 @@ public class ToolCallExecutor {
         notify.onCall(callPayload);
 
         long startedAt = System.currentTimeMillis();
-        ToolExecutionResult result = runSafely(call);
+        ToolExecutionResult result = runSafely(call, notify, callPayload);
         long durationMs = System.currentTimeMillis() - startedAt;
 
         String content = textOf(result.content());
@@ -90,8 +117,9 @@ public class ToolCallExecutor {
         return new ToolResultBlock(call.id(), result.content(), result.error());
     }
 
-    /** 查找 + 解析 + 带超时执行；所有失败都转成 error 结果。 */
-    private ToolExecutionResult runSafely(ToolCallBlock call) {
+    /** 查找 → 解析 → Hook → 审批 → 带超时执行；所有失败都转成 error 结果。 */
+    private ToolExecutionResult runSafely(ToolCallBlock call, ToolLifecycleListener notify,
+                                          ToolCallPayload callPayload) {
         ToolDefinition tool = registry.lookup(call.name()).orElse(null);
         if (tool == null) {
             // 模型编造工具名是常态，这是“正常结果”而不是异常
@@ -107,24 +135,57 @@ public class ToolCallExecutor {
                     "参数不是合法 JSON object: " + e.getMessage(), "INVALID_ARGS");
         }
 
+        // ── 1. PRE Hook：自动化规则拦截（比问人便宜，所以放前面）──────────
+        HookOutcome hook = runHook(HookEvent.tool(HookPoint.PRE_TOOL_USE, call.name(), args));
+        if (hook.blocked()) {
+            return ToolExecutionResult.fail(
+                    "工具 " + call.name() + " 被 Hook 拦截：" + hook.reason(), "HOOK_BLOCKED");
+        }
+
+        // ── 2. 审批门禁：可能在这里阻塞等人工裁决 ────────────────────────
+        if (approvalGate.requiresApproval(call.name())) {
+            // 先发信号再阻塞，否则前端只看到“卡片挂住”
+            notify.onApprovalRequired(callPayload);
+        }
+        if (approvalGate.check(call.name(), args) == RuntimeApprovalGate.Decision.DENY) {
+            return ToolExecutionResult.fail(
+                    "工具 " + call.name() + " 需要人工审批，已被拒绝（未执行）", "APPROVAL_DENIED");
+        }
+
+        // ── 3. 真正执行 ─────────────────────────────────────────────────
         Future<ToolExecutionResult> future = worker.submit(() -> tool.execute(args));
+        ToolExecutionResult result;
         try {
-            ToolExecutionResult result = future.get(timeoutMs, TimeUnit.MILLISECONDS);
-            return result != null ? result
-                    : ToolExecutionResult.fail("工具返回 null", "TOOL_ERROR");
+            result = future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            if (result == null) {
+                result = ToolExecutionResult.fail("工具返回 null", "TOOL_ERROR");
+            }
         } catch (TimeoutException e) {
             future.cancel(true);
-            return ToolExecutionResult.fail(
+            result = ToolExecutionResult.fail(
                     "工具执行超时（" + timeoutMs + "ms）: " + call.name(), "TIMEOUT");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             future.cancel(true);
-            return ToolExecutionResult.fail("工具执行被中断: " + call.name(), "INTERRUPTED");
+            result = ToolExecutionResult.fail("工具执行被中断: " + call.name(), "INTERRUPTED");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             String message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
-            return ToolExecutionResult.fail("工具执行异常: " + message, "TOOL_ERROR");
+            result = ToolExecutionResult.fail("工具执行异常: " + message, "TOOL_ERROR");
         }
+
+        // ── 4. POST Hook：只观察，不改变结果 ────────────────────────────
+        runHook(HookEvent.toolResult(call.name(), args, textOf(result.content()), result.error()));
+        return result;
+    }
+
+    /** Hook 没装配时直接放行；Hook 自己的异常在 {@link HookService} 里已按拦截处理。 */
+    private HookOutcome runHook(HookEvent event) {
+        HookService hooks = this.hookService;
+        if (hooks == null) {
+            return HookOutcome.allow();
+        }
+        return hooks.run(event);
     }
 
     private Map<String, Object> parseArguments(String arguments) throws Exception {

@@ -2,6 +2,8 @@ package cn.xiaofuge.deepseek.harness.domain.tool.fs;
 
 import cn.xiaofuge.deepseek.harness.domain.model.entity.ToolDefinition;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.ToolExecutionResult;
+import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxMode;
+import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxPolicy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,19 +13,29 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 写文件：直接覆盖写入，父目录不存在时自动建。
+ * 写文件：工作区内直接覆盖写，父目录不存在时自动建。
  *
- * <p>简化说明：原版有审批门禁、变更集（diff）、产物登记；
- * 这里只保留“写下去并告诉模型写到了哪里”，产物登记留给后面的站。</p>
+ * <p>第 06 站加了沙箱判定：只读模式拒写，工作区写模式只能写 cwd 之下的路径。
+ * 判定放在「解析出绝对路径之后、真正写之前」——太早拿不到目标路径，太晚文件已经变了。</p>
+ *
+ * <p>读不设边界：读别处的文件不会改变系统状态，真正的风险是写和跑。这也是
+ * 「沙箱管副作用」这句话的具体含义。</p>
  *
  * @author luyan
  */
 public class FsWriteTool implements ToolDefinition {
 
     private final Path cwd;
+    private final SandboxPolicy sandbox;
 
+    /** 便捷构造：工作区写模式。 */
     public FsWriteTool(Path cwd) {
+        this(cwd, SandboxPolicy.of(cwd, SandboxMode.WORKSPACE_WRITE));
+    }
+
+    public FsWriteTool(Path cwd, SandboxPolicy sandbox) {
         this.cwd = cwd.toAbsolutePath().normalize();
+        this.sandbox = sandbox;
     }
 
     @Override
@@ -57,6 +69,12 @@ public class FsWriteTool implements ToolDefinition {
             return ToolExecutionResult.fail("缺少参数 content", "INVALID_ARGS");
         }
         Path target = resolve(rawPath.toString());
+
+        String denied = sandbox.denyWrite(target);
+        if (denied != null) {
+            return ToolExecutionResult.fail(denied, "SANDBOX_DENIED");
+        }
+
         try {
             if (target.getParent() != null) {
                 Files.createDirectories(target.getParent());

@@ -2,33 +2,51 @@ package cn.xiaofuge.deepseek.harness.domain.tool.shell;
 
 import cn.xiaofuge.deepseek.harness.domain.model.entity.ToolDefinition;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.ToolExecutionResult;
+import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxMode;
+import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxPolicy;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 执行 shell 命令，返回 stdout / stderr / exitCode。
  *
- * <p>非 0 退出码按失败返回，但完整输出仍会回填——模型需要看到报错才能自救。</p>
+ * <p>它是第 06 站「三层防线」的汇合点，顺序不能换：</p>
+ * <ol>
+ *   <li><b>沙箱</b>（空间）：cwd 必须在可写根内，命令里不能出现 {@code cd /}、{@code sudo} 这类越界操作；</li>
+ *   <li><b>危险命令守卫</b>（内容）：{@code rm -rf /}、写块设备、fork 炸弹——审批通过了也拦；</li>
+ *   <li><b>真正执行</b>：交给 {@link ShellRunner}，本机实现见 {@link LocalShellRunner}。</li>
+ * </ol>
  *
- * <p>简化说明：原版把执行器抽成 {@code IShellExecutor} 端口（本地/沙箱/审批三套实现），
- * 这里直接 {@code ProcessBuilder}。超时由上层 {@code ToolCallExecutor} 统一控制，
- * 这里只给命令本身一个硬上限，防止子进程永久卡死。</p>
+ * <p>审批不在这里——审批发生在 {@code ToolCallExecutor}，因为它要能看到「挂起/放行/拒绝」
+ * 并把它翻译成会话事件；工具本身只负责「被调用时该不该跑、怎么跑」。</p>
+ *
+ * <p>非 0 退出码按失败返回，但完整输出仍会回填——模型需要看到报错才能自救。</p>
  *
  * @author luyan
  */
 public class ShellExecuteTool implements ToolDefinition {
 
+    /** 命令本身的硬上限；外层执行器还有一层超时，这层是防止子进程永久卡死。 */
     private static final long HARD_LIMIT_MS = 120_000L;
 
     private final Path cwd;
+    private final SandboxPolicy sandbox;
+    private final ShellRunner runner;
+    private final DangerousCommandGuard guard;
 
+    /** 便捷构造：工作区写模式 + 本机执行 + 默认黑名单（单测/嵌入式用）。 */
     public ShellExecuteTool(Path cwd) {
+        this(cwd, SandboxPolicy.of(cwd, SandboxMode.WORKSPACE_WRITE),
+                new LocalShellRunner(), new DangerousCommandGuard());
+    }
+
+    public ShellExecuteTool(Path cwd, SandboxPolicy sandbox, ShellRunner runner, DangerousCommandGuard guard) {
         this.cwd = cwd.toAbsolutePath().normalize();
+        this.sandbox = sandbox;
+        this.runner = runner;
+        this.guard = guard == null ? new DangerousCommandGuard() : guard;
     }
 
     @Override
@@ -57,30 +75,30 @@ public class ShellExecuteTool implements ToolDefinition {
         if (rawCommand == null || rawCommand.toString().isBlank()) {
             return ToolExecutionResult.fail("缺少参数 command", "INVALID_ARGS");
         }
+        String command = rawCommand.toString();
         Path workDir = resolveDir(args.get("cwd"));
-        ProcessBuilder builder = new ProcessBuilder("/bin/sh", "-c", rawCommand.toString());
-        builder.directory(workDir.toFile());
-        builder.redirectErrorStream(true);
 
-        try {
-            Process process = builder.start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            boolean finished = process.waitFor(HARD_LIMIT_MS, TimeUnit.MILLISECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                return ToolExecutionResult.fail("命令执行时间超过 " + HARD_LIMIT_MS + "ms，已强制终止", "SHELL_TIMEOUT");
-            }
-            int exitCode = process.exitValue();
-            String body = "exitCode=" + exitCode + "\n" + output;
-            return exitCode == 0
-                    ? ToolExecutionResult.ok(body)
-                    : ToolExecutionResult.fail(body, "SHELL_EXIT_CODE");
-        } catch (IOException e) {
-            return ToolExecutionResult.fail("命令启动失败: " + e.getMessage(), "SHELL_START_ERROR");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return ToolExecutionResult.fail("命令执行被中断", "INTERRUPTED");
+        String sandboxDenied = sandbox.denyShell(command, workDir);
+        if (sandboxDenied != null) {
+            return ToolExecutionResult.fail(sandboxDenied, "SANDBOX_DENIED");
         }
+        String dangerous = guard.check(command);
+        if (dangerous != null) {
+            return ToolExecutionResult.fail(dangerous, "DANGEROUS_COMMAND");
+        }
+
+        ShellResult result = runner.run(command, workDir, HARD_LIMIT_MS);
+        if (result.timedOut()) {
+            return ToolExecutionResult.fail(
+                    "命令执行时间超过 " + HARD_LIMIT_MS + "ms，已强制终止", "SHELL_TIMEOUT");
+        }
+        if (result.exitCode() < 0) {
+            return ToolExecutionResult.fail(result.output(), "SHELL_START_ERROR");
+        }
+        String body = "exitCode=" + result.exitCode() + "\n" + result.output();
+        return result.ok()
+                ? ToolExecutionResult.ok(body)
+                : ToolExecutionResult.fail(body, "SHELL_EXIT_CODE");
     }
 
     private Path resolveDir(Object rawCwd) {

@@ -146,6 +146,19 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
                         "running", "call", null, null));
             }
 
+            /**
+             * 审批挂起的显式信号（第 06 站）。
+             *
+             * <p>为什么单独一帧而不是复用 running：前端要能区分「命令在跑」和「在等人」，
+             * 后者要弹审批对话框。同一个 status 会让 UI 无法判断该展示转圈还是按钮。</p>
+             */
+            @Override
+            public void onApprovalRequired(ToolCallPayload payload) {
+                context.toolCallSink().accept(new AgentToolCallEventResponseDTO(
+                        payload.callId(), payload.name(), payload.arguments(),
+                        "requires_approval", "call", null, null));
+            }
+
             @Override
             public void onResult(ToolResultPayload payload) {
                 context.toolCallSink().accept(new AgentToolCallEventResponseDTO(

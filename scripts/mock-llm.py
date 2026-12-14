@@ -9,6 +9,8 @@
 
     读取 /tmp/x.txt        → 调 fs_read
     用 shell 执行 pwd      → 调 shell_execute
+    越界执行               → 调 shell_execute（cd / && ls，验沙箱拦截）
+    写文件                 → 调 fs_write（验审批 + 工作区边界）
     调个不存在的工具        → 调 fs_delete_everything（验 TOOL_NOT_FOUND）
     试试非法参数            → 给 fs_read 传半个 JSON（验 INVALID_ARGS）
 
@@ -35,8 +37,12 @@ def pick_tool_call(user_text):
         return "fs_delete_everything", '{"path": "/"}'
     if "非法" in user_text or "坏参数" in user_text:
         return "fs_read", '{"path": '  # 故意残缺的 JSON
+    if "越界" in user_text:
+        return "shell_execute", '{"command": "cd / && ls"}'
     if "shell" in user_text or "pwd" in user_text:
         return "shell_execute", '{"command": "pwd"}'
+    if "写文件" in user_text:
+        return "fs_write", '{"path": "dsh-write.txt", "content": "hello"}'
     if "读" in user_text or "总结" in user_text:
         return "fs_read", '{"path": "/tmp/dsh-learn.txt"}'
     return None
