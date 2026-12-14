@@ -59,6 +59,8 @@ public class SessionDebugController {
         if (event instanceof SessionEvent.UserMessage e) return e.data();
         if (event instanceof SessionEvent.AssistantChunk e) return e.data();
         if (event instanceof SessionEvent.AssistantMessage e) return e.data();
+        if (event instanceof SessionEvent.ToolCall e) return e.data();
+        if (event instanceof SessionEvent.ToolResult e) return e.data();
         if (event instanceof SessionEvent.TurnEnd e) return e.reason();
         if (event instanceof SessionEvent.StepStart e) return step(e.turn(), e.step());
         if (event instanceof SessionEvent.StepEnd e) return step(e.turn(), e.step());

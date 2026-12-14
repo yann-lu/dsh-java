@@ -107,6 +107,12 @@ public class SessionLog {
         if (event instanceof SessionEvent.AssistantMessage e) {
             return new SessionEvent.AssistantMessage(seq, time, e.data(), e.surfaceIntent());
         }
+        if (event instanceof SessionEvent.ToolCall e) {
+            return new SessionEvent.ToolCall(seq, time, e.data());
+        }
+        if (event instanceof SessionEvent.ToolResult e) {
+            return new SessionEvent.ToolResult(seq, time, e.data(), e.surfaceIntent());
+        }
         if (event instanceof SessionEvent.Generic e) {
             return new SessionEvent.Generic(seq, time, e.type(), e.payload());
         }

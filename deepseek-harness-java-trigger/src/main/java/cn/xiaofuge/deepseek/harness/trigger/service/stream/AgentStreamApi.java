@@ -2,6 +2,7 @@ package cn.xiaofuge.deepseek.harness.trigger.service.stream;
 
 import cn.xiaofuge.deepseek.harness.api.dto.AgentMessageRequestDTO;
 import cn.xiaofuge.deepseek.harness.api.dto.AgentMessageResponseDTO;
+import cn.xiaofuge.deepseek.harness.api.dto.AgentToolCallEventResponseDTO;
 import cn.xiaofuge.deepseek.harness.api.stream.IAgentStreamApi;
 import cn.xiaofuge.deepseek.harness.cases.agent.AgentUseCase;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -99,7 +100,7 @@ public class AgentStreamApi implements IAgentStreamApi {
                     request,
                     textBatch::accept,
                     reasoningBatch::accept,
-                    toolCall -> { },   // 工具卡片：第 04 站接入 React 循环后在此推 step_break/tool_result
+                    toolCall -> sendToolFrame(emitter, closed, textBatch, reasoningBatch, toolCall),
                     finishSink);
 
             textBatch.flush();
@@ -126,6 +127,38 @@ public class AgentStreamApi implements IAgentStreamApi {
                 closed.set(true);
             }
         }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * 工具卡片帧：调用开始推 {@code step_break}，执行结束推 {@code tool_result}。
+     *
+     * <p>发之前先冲掉文本合批，否则“工具已开始”的卡片会排在前面还没发出去的正文之前，
+     * 时间线上看起来像是工具先于模型说话发生了。</p>
+     */
+    private void sendToolFrame(SseEmitter emitter, AtomicBoolean closed,
+                               DeltaBatch textBatch, DeltaBatch reasoningBatch,
+                               AgentToolCallEventResponseDTO event) {
+        textBatch.flush();
+        reasoningBatch.flush();
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("callId", event.callId());
+        frame.put("toolName", event.toolName());
+        if (event.arguments() != null) {
+            frame.put("arguments", event.arguments());
+        }
+        frame.put("status", event.status());
+        if (event.phase() != null) {
+            frame.put("phase", event.phase());
+        }
+        if (event.result() != null) {
+            frame.put("result", event.result());
+        }
+        if (event.durationMs() != null) {
+            frame.put("durationMs", event.durationMs());
+        }
+        // phase=call → step_break（一步被工具打断）；phase=result → tool_result（工具交了答案）
+        String eventName = "result".equals(event.phase()) ? "tool_result" : "step_break";
+        sendEvent(emitter, closed, eventName, frame);
     }
 
     private Map<String, Object> metaFrame(AgentMessageRequestDTO request) {

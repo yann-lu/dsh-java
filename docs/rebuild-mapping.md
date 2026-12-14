@@ -47,6 +47,9 @@
 | 本仓库 | 原项目 | 状态 | 备注 |
 | --- | --- | --- | --- |
 | （待第 01 站起逐个登记） | | | |
+| `domain/model/entity/ToolDefinition` | 同名 | simplified | 第 04 站：同步 `execute(Map)`；原版 `CompletableFuture<ToolExecutionResult> execute(Object, ToolRunContext)` 带并发/超时/后处理钩子 |
+| `domain/model/entity/ToolExecutionResult` | 同名 | simplified | 第 04 站压成 `record(error, code, content)`；原版 sealed `Success/Failure` 带 meta、additionalContexts、concludesTurn |
+| `domain/model/valobj/ToolSchema` / `ToolCallBlock` / `ToolResultBlock` | 同名 | same | 第 02 站已建，字段与原版一致 |
 
 ## 4. domain 模块
 
@@ -59,6 +62,8 @@
 | `domain/session/event/service/SurfaceProjector` | 同名 | simplified | 只投影 surface 事件：UserMessage / AssistantMessage → Append；chunk 不进投影（SSE 实时素材），对齐原版 |
 | `domain/session/event/model/valobj/SurfaceEventType` | 同名 | same | USER_MESSAGE / ASSISTANT_MESSAGE / TOOL_RESULT，取值与原版一致 |
 | `domain/session/event/adapter/repository/ISessionEventStore` + `InMemorySessionEventStore` | 同名 | simplified | 端口 + 内存实现；第 07 站换 JDBC，领域/用例零改动 |
+| `domain/tool/adapter/ToolRegistry` | 同名 | simplified | 第 04 站：register / lookup / all + 默认 `schemas()`；去掉 `executionMode()`（并行判定暂不做） |
+| `domain/tool/adapter/InMemoryToolRegistry` + `CompositeToolRegistry` | 原版在 `domain/agent/service/run/tool` | simplified | 第 04 站并入 `domain/tool/adapter` 减少跳转；Composite 语义不变：lookup 先 local 后 shared，all() 中 local 覆盖 shared |
 
 ## 5. api 模块
 

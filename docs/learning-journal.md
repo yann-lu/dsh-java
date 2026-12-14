@@ -9,28 +9,34 @@
 
 ## ⚡ 当前进度（新会话从这里接手）
 
-- **更新时间**：2026-12-09
-- **所在阶段**：第 03 站已关站（tag `stage-03`），第 04 站准备开工
-- **里程碑**：SSE 流式对话 + 事件溯源闭环完成；复习笔记见 `docs/study-notes/stage-03.md`
-- **给 AI 的接手指令**：从第 04 站 G4.1 `ToolRegistry` 开始（读 `docs/rebuild-roadmap/04-react-loop-and-tools.md`），先建工具注册表，再执行器，最后 ReactLoopAgent
+- **更新时间**：2026-12-13
+- **所在阶段**：第 04 站已关站（tag `stage-04`）
+- **里程碑**：ReAct 循环跑通（模型 → 工具 → 结果回填 → 继续推理），SSE 有 step_break/tool_result 帧，事件账本记 tool/call + tool/result，36 个单测绿；复习笔记 `docs/study-notes/stage-04.md`
+- **给 AI 的接手指令**：第 05 站 case-pipeline-and-prompts（`docs/rebuild-roadmap/05-case-pipeline-and-prompts.md`）
 
 ---
 
 ## 学习协议（双方约定）
 
-> **2026-12-01 原则调整（重要）**：学习目标改为**以弄懂整体搭建与原理为主**，不再追求“每个细节代码都亲手写”。
+> **2026-12-09 原则调整（当前生效，覆盖下面各条）**：**教练写代码，用户读懂 + 被追问**。
+> - 教练按原版实现重写，但只保留**核心设计理念与架构**：职责边界、接口契约（类名/方法名/事件名/表名对齐原版）、数据与事件的流动方向、失败语义
+> - **舍弃设计模式与代码层优化**：策略/工厂/装饰器/SPI/多适配器/泛型抽象/并行调度/缓存等一律不写；能用一个类一个循环讲清楚的就别拆
+> - 每交付一小块，按固定顺序讲：**这段在流程里干什么（1-2 句）→ 关键决策为什么这么定 → 比原版砍了什么、砍掉会在哪里出问题**
+> - 用户不再动手写；改为读完后回答 2-3 个追问，答不上来就地补讲，不往下推进
+>
+> **2026-12-01 原则调整（已被上条取代，留作历史）**：学习目标改为**以弄懂整体搭建与原理为主**，不再追求“每个细节代码都亲手写”。
 > - ✅ 仍由用户写：承载核心概念/架构决策的代码（如事件契约、WAL、端口），因为写才能真懂
 > - ✅ 教练可代写：样板代码、重复性实现、长段 HTTP 解析、DTO 映射等“细节搬运”
 > - ❌ 设计模式的流派考据不必深钻；够用即止，重点在“为什么这么搭”
 
 **用户**：
-1. 核心骨架自己写；细节代码可以请教练代写（只要求能读懂、能回答“它在流程里起什么作用”）
+1. 实现代码由教练写；我只负责读懂、能回答“它在流程里起什么作用”，并接受追问验收
 2. 卡住超过 ~15 分钟可翻原版实现；看懂即可，不强制关掉重写
-3. ❌ 仍禁止整段复制原版实现体充数——代写由教练完成并讲解，不用粘贴
+3. ❌ 仍禁止整段复制原版实现体充数——由教练改写、讲解，保留契约名但不搬设计模式
 
 **AI（教练）**：
-1. **默认仍让用户动核心代码**；用户明确说“帮我写”或判断该段是纯样板/细节搬运时，可直接代写，并附一段“它为什么长这样”的讲解
-2. 每个小目标固定输出四件套：**目标 / 涉及文件 / 步骤 / 验收标准**
+1. **默认由教练写实现**，写成朴素可读的代码；每块附带“它在流程里的位置 + 关键决策 + 砍掉了什么”
+2. 每个小目标固定输出四件套：**目标 / 涉及文件 / 关键讲解 / 验收命令**
 3. 每完成一个小目标 → 更新本文件 → 布置下一个
 4. 原项目路径：`/Users/luyan/workspace/luyan_workspace/deepseek-harness-java`（只读参考）；personal 版同样是"答案"
 
@@ -45,7 +51,8 @@
 | 01 | skeleton-and-boot | ✅ 已关站（tag `stage-01`） |
 | 02 | domain-model-and-llm | ✅ 已关站（tag `stage-02`，push 待网络恢复后补） |
 | 03 | sse-and-session-events | ✅ 已关站（tag `stage-03`） |
-| 04 | react-loop-and-tools | 🔨 进行中（G4.1 准备开工） |
+| 04 | react-loop-and-tools | ✅ 已关站（tag `stage-04`） |
+| 05 | case-pipeline-and-prompts | ⬜ 未开始 |
 | 04~15 | （见 roadmap） | ⬜ 未开始 |
 
 ---
@@ -85,10 +92,29 @@
 
 ---
 
+### 第 04 站 · ReAct 循环与工具系统（终点：模型请求工具 → 执行 → 结果回填 → 继续推理）
+
+- [x] **G4.1 工具契约 + 注册表** — ✅ 2026-12-10（教练代写，4 测试绿）
+  - `ToolDefinition`（name / description / parameters / execute）、`ToolExecutionResult`（error + code + content）
+  - `ToolRegistry` 端口 + `InMemoryToolRegistry` + `CompositeToolRegistry`（local 覆盖 shared）
+  - 简化：同步 execute（原版 `CompletableFuture` + 并行标记）、去掉 `executionMode` / `AbstractTool` / 内容后处理钩子
+  - 验收：`mvn -pl deepseek-harness-java-domain -am test -DskipTests=false -Dtest=ToolRegistryTest`
+- [x] **G4.2 ToolCallExecutor** — ✅ 2026-12-13（查表/解析/线程+超时执行；四类失败全转结果不抛异常；5 个单测）
+- [x] **G4.3 最小工具集** — ✅ 2026-12-13（`FsReadTool` / `FsWriteTool` / `ShellExecuteTool`，工具名对齐原版）
+- [x] **G4.4 AgentToolCatalog** — ✅ 2026-12-13（每会话一份 local 注册表 + 可选 shared）
+- [x] **G4.5 ReactLoopAgent** — ✅ 2026-12-13（50 步上限；tool_call → 执行 → `role=tool` 回填 → 再请求；4 个单测）
+- [x] **G4.6 SSE 工具帧** — ✅ 2026-12-13（`step_break` / `tool_result`，发帧前 flush 正文合批）
+- [x] **G4.7 站点验收** — ✅ 2026-12-13（mock 模型上验证 fs_read / shell_execute / 工具不存在 / 非法 JSON 四条路径；真实 DeepSeek 配额耗尽，错误正确回填为 error 帧）
+
+---
+
 ## 卡点笔记（用户/AI 随时追加，按时间倒序）
 
 | 日期 | 小目标 | 卡点/发现/学到什么 |
 | --- | --- | --- |
+| 2026-12-14 | G4 收尾 | **测试源码丢失事故**：`ToolCallExecutorTest` / `ToolRegistryTest` / `ReactLoopAgentTest` 三个类的 `.java` 从工作区消失，只剩 `target/test-classes` 里的 `.class`（surefire 报告还写着全绿）。补回来的做法：`javap -p` 读出方法名与签名，按签名重写用例。**教训：`target/` 是 gitignore 的，编译产物不能当源码证据；「上次跑绿了」在源码丢了以后等于没验证过。以后提交前先 `git status -uall` 确认测试文件在暂存区。** 另：原文档写「5 个单测」但实际全量是 13 个（4+5+4） |
+| 2026-12-13 | G4 | **ReAct 的本质就是一个 while**。整站写下来最能说明问题的是 `ReactLoopAgent`：普通对话走一步就 `turnEnd`，带工具时只是 `stepEnd`，把结果塞回上下文再转一圈。另外两个坑：①工具执行必须永不抛异常，模型幻觉工具名是常态；②发工具帧前必须先 flush 正文合批，否则时间线错乱。 |
+| 2026-12-10 | G4.1 | **项目默认 `skipTests=true`**：`mvn test` 会打 “Tests are skipped”，必须带 `-DskipTests=false` 才真跑；差点把“静默成功”当成测试通过。 |
 | 2026-12-08 | G3.4 | **SSE 打通**：meta/reasoning/chunk/finish/done 帧序正确，70 条事件 seq 单调。Review 修掉两处语义问题：①chunk kind 必须用 `text-delta`/`reasoning-delta`（原版取值）；②chunk 不是 surface 事件——投影只保留完整消息，否则 reasoning 会被当正文追加进气泡。补 SessionLog 测试 5 个、流式用例断言 finish/reasoning/错误路径。|
 | 2026-11-27 | G2.5 | **端到端首次打通**：assistant 真实回复落地。核心坑：①订阅异步性——subscribe 返回≠数据到了，忘 await 返回永远空对象 ②接口隔离断在最后一米：AgentApi 注入实现类而非 IAgentUseCase ③拼写 User/Use 三连 ④异常消息碎渣（info:"provider"）≠ 可读错误。**事件：learning-journal.md 曾被误删，从 236b3fe 恢复——日志是存档点，commit 前别动它** |
 | 2026-11-26 | G2.4 | **"写完了"≠"验证过了"**：920 行适配器零测试。SubmissionPublisher 是协议无关的生产者-消费者桥（adapter 生产→桥→订阅者），口试三道 1错2半3不知道后补课 |

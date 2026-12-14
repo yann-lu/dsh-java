@@ -3,34 +3,35 @@ package cn.xiaofuge.deepseek.harness.cases.agent;
 import cn.xiaofuge.deepseek.harness.api.dto.AgentMessageRequestDTO;
 import cn.xiaofuge.deepseek.harness.api.dto.AgentMessageResponseDTO;
 import cn.xiaofuge.deepseek.harness.api.dto.AgentToolCallEventResponseDTO;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.run.ReactLoopAgent;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
-import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.FinishReason;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.GenerateOptions;
-import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.StreamChunk;
-import cn.xiaofuge.deepseek.harness.domain.llm.service.BlockAssembler;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.Message;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.MessageSource;
 import cn.xiaofuge.deepseek.harness.domain.model.valobj.ContentBlock;
 import cn.xiaofuge.deepseek.harness.domain.model.valobj.TextBlock;
+import cn.xiaofuge.deepseek.harness.domain.model.valobj.ToolResultBlock;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionLog;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceOp;
-import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason;
 import cn.xiaofuge.deepseek.harness.domain.session.event.service.SessionEventFactory;
 import cn.xiaofuge.deepseek.harness.domain.session.event.service.SurfaceProjector;
+import cn.xiaofuge.deepseek.harness.domain.tool.adapter.ToolRegistry;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.AgentToolCatalog;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.ToolCallExecutor;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.ToolLifecycleListener;
 import io.micrometer.common.util.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Flow;
-import java.util.concurrent.atomic.AtomicReference;
+import java.nio.file.Path;
 import java.util.function.Consumer;
 
 /**
@@ -67,11 +68,18 @@ public class AgentUseCase {
 
     private final ILlmRuntimePort llmRuntimePort;
     private final ISessionEventStore sessionEventStore;
+    private final ReactLoopAgent reactLoopAgent;
+    private final AgentToolCatalog toolCatalog;
+
+    /** 单个工具执行的超时；工具阻塞不会拖死整个会话。 */
+    private static final long TOOL_TIMEOUT_MS = 120_000L;
 
     /** 构造器注入：依赖一眼可见，也方便单测直接 new。 */
     public AgentUseCase(ILlmRuntimePort llmRuntimePort, ISessionEventStore sessionEventStore) {
         this.llmRuntimePort = llmRuntimePort;
         this.sessionEventStore = sessionEventStore;
+        this.reactLoopAgent = new ReactLoopAgent(llmRuntimePort);
+        this.toolCatalog = new AgentToolCatalog();
     }
 
     /**
@@ -119,54 +127,21 @@ public class AgentUseCase {
         sessionLog.append(SessionEventFactory.userMessage(turn, step, userMessage));  // 用户说了话
         sessionLog.append(SessionEventFactory.turnStart());                          // 一轮开始
 
-        // ── 3. 调模型：边收边记，边把增量推给 sink ────────────────────
-        var assembler = new BlockAssembler();
-        var done = new CountDownLatch(1);
-        var error = new AtomicReference<Throwable>();
+        // ── 3. 跑 ReAct 循环：模型想 → 调工具 → 看结果 → 再想 ──────
+        ToolRegistry registry = toolCatalog.createRegistry(resolveCwd(request), null);
+        ToolCallExecutor executor = new ToolCallExecutor(registry, sessionLog, TOOL_TIMEOUT_MS);
 
-        llmRuntimePort.stream(buildOptions(request, sessionId, userMessage)).subscribe(new Flow.Subscriber<>() {
-            @Override
-            public void onSubscribe(Flow.Subscription subscription) {
-                subscription.request(Long.MAX_VALUE);
-            }
+        ReactLoopAgent.TurnResult turnResult = reactLoopAgent.run(
+                buildOptions(request, sessionId, userMessage),
+                List.of(userMessage),
+                sessionLog,
+                registry,
+                executor,
+                deltaSink,
+                reasoningSink,
+                toolEventSink(toolCallSink));
 
-            @Override
-            public void onNext(StreamChunk item) {
-                assembler.push(item);
-                // 文本增量：既是事件日志里的"打字过程"，也是 SSE 的实时正文
-                if (item instanceof StreamChunk.TextDelta td && !td.text().isEmpty()) {
-                    sessionLog.append(SessionEventFactory.assistantChunk(turn, step, td.text(), "text-delta"));
-                    deltaSink.accept(td.text());
-                } else if (item instanceof StreamChunk.ReasoningDelta rd && !rd.text().isEmpty()) {
-                    // 思考过程单独走 reasoning 通道，不能混进正文气泡
-                    sessionLog.append(SessionEventFactory.assistantChunk(turn, step, rd.text(), "reasoning-delta"));
-                    reasoningSink.accept(rd.text());
-                }
-                // ToolCallDelta → toolCallSink：第 04 站拿到工具卡片 DTO 后再接
-            }
-
-            @Override
-            public void onError(Throwable throwable) {
-                error.set(throwable);
-                done.countDown();
-            }
-
-            @Override
-            public void onComplete() {
-                done.countDown();
-            }
-        });
-        awaitQuietly(done, error);
-
-        // ── 4. 收尾：拼完整消息，判断成败 ─────────────────────────────
-        Message assistantMessage = assembler.message(
-                new MessageSource.ModelMessageSource(defaultProvider, defaultModel));
-        String errorMessage = resolveError(error.get(), assembler, assistantMessage);
-
-        sessionLog.append(SessionEventFactory.assistantMessage(turn, step, assistantMessage, assembler.usage()));
-        sessionLog.append(SessionEventFactory.turnEnd(errorMessage == null
-                ? new TurnEndReason.Completed()
-                : new TurnEndReason.Error(errorMessage, "LLM_ERROR")));
+        String errorMessage = turnResult.error();
 
         // 全量事件一次性落账（Stage 03 内存；第 07 站换 JDBC 表）
         sessionEventStore.appendBatch(sessionId, sessionLog.events());
@@ -179,8 +154,10 @@ public class AgentUseCase {
         finishSink.run();
 
         // ── 5. 领域对象 → 协议 DTO ───────────────────────────────────
-        List<Map<String, Object>> messages = List.of(
-                toMessageMap(userMessage), toMessageMap(assistantMessage));
+        List<Map<String, Object>> messages = new ArrayList<>();
+        for (Message message : turnResult.messages()) {
+            messages.add(toMessageMap(message));
+        }
         return new AgentMessageResponseDTO(request.agentId(), sessionId, "idle", messages, null, errorMessage);
     }
 
@@ -208,33 +185,33 @@ public class AgentUseCase {
                 null);              // protocol：空 = openai 兼容
     }
 
-    /** 等流结束；被中断就记进 error，统一走失败路径。 */
-    private static void awaitQuietly(CountDownLatch done, AtomicReference<Throwable> error) {
-        try {
-            done.await();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            error.compareAndSet(null, e);
-        }
+    /** 请求里的 cwd 为空时用进程工作目录；工具的相对路径都基于它解析。 */
+    private static Path resolveCwd(AgentMessageRequestDTO request) {
+        return StringUtils.isNotBlank(request.cwd())
+                ? Path.of(request.cwd())
+                : Path.of(System.getProperty("user.dir"));
     }
 
     /**
-     * 判断这次调用到底成不成，返回 null 表示成功。
-     * 三种失败：订阅层异常 → 流内 Finish(Error) → 空内容。
+     * 把工具生命周期翻译成前端协议事件。
+     * <p>onCall → 卡片出现（phase=call）；onResult → 卡片回填（phase=result）。</p>
      */
-    private static String resolveError(Throwable subscribeError, BlockAssembler assembler, Message assistantMessage) {
-        if (subscribeError != null) {
-            String msg = subscribeError.getMessage() != null
-                    ? subscribeError.getMessage() : subscribeError.getClass().getSimpleName();
-            return "调用模型失败：" + msg;
-        }
-        if (assembler.finish() instanceof FinishReason.Error failed) {
-            return "模型调用失败：" + failed.failure().message();
-        }
-        if (assistantMessage.content().isEmpty()) {
-            return "模型未返回任何内容";
-        }
-        return null;
+    private static ToolLifecycleListener toolEventSink(Consumer<AgentToolCallEventResponseDTO> sink) {
+        return new ToolLifecycleListener() {
+            @Override
+            public void onCall(cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPayload payload) {
+                sink.accept(new AgentToolCallEventResponseDTO(
+                        payload.callId(), payload.name(), payload.arguments(), "running", "call", null, null));
+            }
+
+            @Override
+            public void onResult(cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload payload) {
+                sink.accept(new AgentToolCallEventResponseDTO(
+                        payload.callId(), payload.name(), null,
+                        payload.error() ? "error" : "success", "result",
+                        payload.content(), payload.durationMs()));
+            }
+        };
     }
 
     /** 领域消息 → 前端协议 Map（只暴露 role + 纯文本）。 */
@@ -243,6 +220,13 @@ public class AgentUseCase {
         for (ContentBlock block : message.content()) {
             if (block instanceof TextBlock textBlock) {
                 text.append(textBlock.text());
+            } else if (block instanceof ToolResultBlock toolResult) {
+                // 工具结果也要让前端看见：它在协议里就是一条 role=tool 的文本
+                for (ContentBlock inner : toolResult.content()) {
+                    if (inner instanceof TextBlock innerText) {
+                        text.append(innerText.text());
+                    }
+                }
             }
         }
         Map<String, Object> map = new LinkedHashMap<>();

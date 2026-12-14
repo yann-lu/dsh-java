@@ -43,7 +43,11 @@ public class SurfaceProjector {
             // chunk 不走投影，此处只需追加完整消息；Replace 留给后续工具卡片场景
             return new SurfaceOp.Append();
         }
-        return null; // TOOL_RESULT 等：第 04 站接入工具后补
+        if (event instanceof SessionEvent.ToolResult) {
+            // 工具结果卡片：第 04 站起进入呈现面
+            return new SurfaceOp.Append();
+        }
+        return null;
     }
 
     /**

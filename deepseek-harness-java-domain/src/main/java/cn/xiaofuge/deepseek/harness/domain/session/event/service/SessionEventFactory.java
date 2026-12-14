@@ -8,6 +8,8 @@ import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantM
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SessionEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceIntent;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceOp;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.UserMessagePayload;
 import java.time.Instant;
@@ -64,6 +66,22 @@ public final class SessionEventFactory {
                                                                  Message message, TokenUsage usage) {
         return new SessionEvent.AssistantMessage(0, now(),
                 new AssistantMessagePayload(turn, step, message, usage),
+                new SurfaceIntent(SurfaceOp.append(), null));
+    }
+
+    // ── 工具调用 ──────────────────────────────────────────────────
+
+    public static SessionEvent.ToolCall toolCall(long turn, long step,
+                                                 String callId, String name, String arguments) {
+        return new SessionEvent.ToolCall(0, now(),
+                new ToolCallPayload(turn, step, callId, name, arguments));
+    }
+
+    public static SessionEvent.ToolResult toolResult(long turn, long step,
+                                                     String callId, String name,
+                                                     boolean error, String content, long durationMs) {
+        return new SessionEvent.ToolResult(0, now(),
+                new ToolResultPayload(turn, step, callId, name, error, content, durationMs),
                 new SurfaceIntent(SurfaceOp.append(), null));
     }
 

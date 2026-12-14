@@ -5,6 +5,8 @@ import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantM
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SessionEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceIntent;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.UserMessagePayload;
 import java.time.Instant;
@@ -17,6 +19,8 @@ public sealed interface SessionEvent permits
     SessionEvent.UserMessage,
     SessionEvent.AssistantChunk,
     SessionEvent.AssistantMessage,
+    SessionEvent.ToolCall,
+    SessionEvent.ToolResult,
     SessionEvent.Generic
 {
 
@@ -102,6 +106,29 @@ public sealed interface SessionEvent permits
         SurfaceIntent surfaceIntent
     ) implements SessionEvent {
         @Override public SessionEventType type() { return SessionEventType.ASSISTANT_MESSAGE; }
+    }
+
+    /**
+     * 模型请求一次工具调用（ReAct 的 Act 起点）。
+     * <p>不是 surface 事件：它不直接进对话气泡，靠后面的 ToolResult 体现。</p>
+     */
+    record ToolCall(
+        long seq, Instant time,
+        ToolCallPayload data
+    ) implements SessionEvent {
+        @Override public SessionEventType type() { return SessionEventType.TOOL_CALL; }
+    }
+
+    /**
+     * 工具执行完毕（ReAct 的 Observe）。
+     * <p>是 surface 事件：界面上要能看到「调了什么、结果是什么」。</p>
+     */
+    record ToolResult(
+        long seq, Instant time,
+        ToolResultPayload data,
+        SurfaceIntent surfaceIntent
+    ) implements SessionEvent {
+        @Override public SessionEventType type() { return SessionEventType.TOOL_RESULT; }
     }
 
     /**
