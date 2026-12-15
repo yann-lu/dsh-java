@@ -11,6 +11,8 @@ import cn.xiaofuge.deepseek.harness.domain.agent.model.entity.AgentRun;
 import cn.xiaofuge.deepseek.harness.domain.agent.model.valobj.AgentIntent;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.BasicCompactionEngine;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.ConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.ReactLoopAgent;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.GenerateOptions;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.Message;
@@ -24,6 +26,7 @@ import cn.xiaofuge.deepseek.harness.domain.tool.service.ToolLifecycleListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -57,6 +60,8 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
     private final SystemPromptAssembler promptAssembler;
     private final ConversationHistory history;
     private final LlmRequestTemplateProvider templateProvider;
+    private final BasicCompactionEngine compactionEngine;
+    private final ConversationSummarizer summarizer;
 
     public AgentDispatchNode(ReactLoopAgent reactLoopAgent,
                              SystemPromptAssembler promptAssembler,
@@ -64,11 +69,24 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
                              LlmRequestTemplateProvider templateProvider,
                              StrategyHandler<AgentMessageRequestDTO, AgentMessageContext,
                                      AgentMessageResponseDTO> next) {
+        this(reactLoopAgent, promptAssembler, history, templateProvider, null, null, next);
+    }
+
+    public AgentDispatchNode(ReactLoopAgent reactLoopAgent,
+                             SystemPromptAssembler promptAssembler,
+                             ConversationHistory history,
+                             LlmRequestTemplateProvider templateProvider,
+                             BasicCompactionEngine compactionEngine,
+                             ConversationSummarizer summarizer,
+                             StrategyHandler<AgentMessageRequestDTO, AgentMessageContext,
+                                     AgentMessageResponseDTO> next) {
         super(next);
         this.reactLoopAgent = reactLoopAgent;
         this.promptAssembler = promptAssembler;
         this.history = history;
         this.templateProvider = templateProvider;
+        this.compactionEngine = compactionEngine;
+        this.summarizer = summarizer;
     }
 
     @Override
@@ -83,29 +101,35 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
 
         SessionLog session = agent.sessionLog();
         try {
-            // ── 1. 记用户消息 + 轮次开始 ───────────────────────────────
+            // ── 1. 记用户消息 + 轮次开始（先算出来，压缩后再写）─────────
             long turn = ReactLoopAgent.nextTurn(session);
             Message userMessage = Message.createUser(
                     List.of(new TextBlock(context.userText())),
                     new MessageSource.UserResources());
-            session.append(SessionEventFactory.userMessage(turn, 1, userMessage));
-            session.append(SessionEventFactory.turnStart());
 
-            // ── 2. 重建历史：之前几轮的对话 + 这一条 ────────────────────
+            // ── 2. 重建历史：之前几轮的对话 ────────────────────────────
             // 用 rebuildCompletedTurns 而不是 rebuild：如果上一轮崩在半路，
             // 账本尾部会残留「有 tool_call 但没有 tool 结果」的残缺消息，
             // 发给模型会被供应商 400 拒掉。截到最后一个完整 turnEnd 才自洽。
-            List<Message> conversation = new java.util.ArrayList<>(history.rebuildCompletedTurns(session));
+            List<Message> conversation = new ArrayList<>(history.rebuildCompletedTurns(session));
+
+            // ── 3. 上下文压缩：超过阈值就把前 3/4 换成一条摘要事件 ────
+            // 必须在写本轮 userMessage 之前做：摘要事件要落在「上一轮结束之后、
+            // 本轮开始之前」，下一轮重建历史时才能把它算进完整轮次里。
+            conversation = compactIfNeeded(session, conversation);
+
+            session.append(SessionEventFactory.userMessage(turn, 1, userMessage));
+            session.append(SessionEventFactory.turnStart());
             conversation.add(userMessage);
 
-            // ── 3. 装配提示词：身份 + cwd + 本轮意图 ────────────────────
+            // ── 4. 装配提示词：身份 + cwd + 本轮意图 ────────────────────
             AgentIntent intent = context.intent() != null ? context.intent() : AgentIntent.CHAT;
             String systemPrompt = promptAssembler.assemble(agent, intent);
             context.systemPrompt(systemPrompt);
             log.info("[Dispatch] agentId={} turn={} 历史 {} 条 + 本轮 1 条，意图={}",
                     agent.agentId(), turn, conversation.size() - 1, intent);
 
-            // ── 4. 驱动 ReAct 循环 ────────────────────────────────────
+            // ── 5. 驱动 ReAct 循环 ────────────────────────────────────
             GenerateOptions template = templateProvider.templateFor(request, agent.sessionId());
             context.template(template);
 
@@ -127,6 +151,44 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
         } finally {
             // 无论成功、失败还是抛出，都必须放开实例，否则这个 agentId 永久卡死
             agent.backToIdle();
+        }
+    }
+
+    /**
+     * 需要就把历史的前 3/4 压成摘要事件。
+     *
+     * <p>压缩是<b>优化</b>不是正确性的一环：摘要器失败/超时都只跳过本轮，
+     * 会话照常继续（历史大一点而已）。所以这里吞掉异常并降级，不往上抛。</p>
+     *
+     * <p>返回值是「压缩后的这段历史」：摘要消息 + 保留的最近 1/4。
+     * 不能靠重建事件账本来拿这个结果——刚写的压缩事件在当前轮的 TurnEnd 之前，
+     * {@code rebuildCompletedTurns} 还看不到它。</p>
+     */
+    private List<Message> compactIfNeeded(SessionLog session, List<Message> conversation) {
+        if (compactionEngine == null || summarizer == null || !compactionEngine.shouldCompact(conversation)) {
+            return conversation;
+        }
+        List<Message> old = compactionEngine.oldMessages(conversation);
+        long coversThrough = compactionEngine.coversThroughSeq(session, old.size());
+        if (old.isEmpty() || coversThrough <= 0) {
+            return conversation;
+        }
+        try {
+            String summary = summarizer.summarize(compactionEngine.transcript(old));
+            if (summary == null || summary.isBlank()) {
+                return conversation;
+            }
+            session.append(SessionEventFactory.compaction(summary, coversThrough));
+
+            List<Message> compacted = new ArrayList<>();
+            compacted.add(ConversationHistory.summaryMessage(summary, coversThrough));
+            compacted.addAll(conversation.subList(old.size(), conversation.size()));
+            log.info("[Dispatch] 压缩 {} 条历史为摘要（coversThroughSeq={}，保留 {} 条）",
+                    old.size(), coversThrough, conversation.size() - old.size());
+            return compacted;
+        } catch (RuntimeException e) {
+            log.warn("[Dispatch] 上下文压缩失败，本轮跳过：{}", e.getMessage());
+            return conversation;
         }
     }
 

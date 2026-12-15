@@ -59,6 +59,28 @@ public class LlmRequestTemplateProvider {
     private static final int DEFAULT_MAX_TOKENS = 8192;
 
     /**
+     * 不带用户请求的默认模板：给「压缩摘要」这类系统内部请求用。
+     *
+     * <p>它们没有 AgentMessageRequestDTO，也不该受请求里的 maxTokens/渠道覆盖影响。</p>
+     */
+    public GenerateOptions defaultTemplate() {
+        return new GenerateOptions(
+                defaultProvider,
+                defaultModel,
+                "medium",
+                List.<Message>of(),
+                "",
+                null,
+                0.3,
+                2000,
+                null,
+                "",
+                "system",
+                baseUrl,
+                apiKey);
+    }
+
+    /**
      * 造一个请求模板。
      *
      * <p>{@code messages} 与 {@code tools} 故意留空/占位：它们由循环每步重建。

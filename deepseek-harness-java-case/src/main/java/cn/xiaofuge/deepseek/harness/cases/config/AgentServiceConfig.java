@@ -4,7 +4,13 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentRunRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.BasicCompactionEngine;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.ConversationSummarizer;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.LlmConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
+import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
+import cn.xiaofuge.deepseek.harness.domain.session.conversation.ConversationQueryService;
+import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
 import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxMode;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
@@ -58,5 +64,33 @@ public class AgentServiceConfig {
     @Bean
     public ConversationHistory conversationHistory() {
         return new ConversationHistory();
+    }
+
+    /**
+     * 压缩引擎（第 07 站）：只看阈值与保留比例，不调模型。
+     *
+     * <p>阈值来自 {@code harness.agent.compaction.*}，默认 100000 tokens / 最少 6 条。
+     * 判断是纯计算，所以它可以在每次请求前无成本地跑一遍。</p>
+     */
+    @Bean
+    public BasicCompactionEngine basicCompactionEngine(
+            @Value("${harness.agent.compaction.pressure-threshold-tokens:100000}") int pressureThresholdTokens,
+            @Value("${harness.agent.compaction.min-messages-to-compact:6}") int minMessagesToCompact) {
+        return new BasicCompactionEngine(pressureThresholdTokens, minMessagesToCompact);
+    }
+
+    /**
+     * 摘要器：复用主链路的模型端口，走一次「不带工具」的纯文本请求。
+     */
+    @Bean
+    public ConversationSummarizer conversationSummarizer(ILlmRuntimePort llmRuntimePort,
+                                                         LlmRequestTemplateProvider templateProvider) {
+        return new LlmConversationSummarizer(llmRuntimePort, templateProvider.defaultTemplate());
+    }
+
+    /** 控制台查询服务（只读，走同一个事件存储端口）。 */
+    @Bean
+    public ConversationQueryService conversationQueryService(ISessionEventStore eventStore) {
+        return new ConversationQueryService(eventStore);
     }
 }

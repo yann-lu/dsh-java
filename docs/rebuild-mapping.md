@@ -81,6 +81,12 @@
 | `domain/tool/shell/ShellRunner` + `LocalShellRunner` + `ShellResult` | `IShellExecutor` + `LocalShellExecutor` | simplified | 第 06 站抽出端口：本机/远程沙箱可替换；去掉 token 级流式与取消 |
 | `domain/tool/shell/DangerousCommandGuard` | 同名 | simplified | 第 06 站：内置规则略少，额外规则大小写不敏感 |
 | `domain/tool/service/ToolCallExecutor` | 同名 | simplified | 第 06 站加入 PRE/POST Hook 与审批门禁（顺序：查工具→解析→Hook→审批→执行→POST）；仍为串行、无并行调度与产物登记 |
+| `domain/session/event/service/SessionEventCodec` | 原版散在 PO/JSON 转换 | simplified | 第 07 站：事件 ↔ JSON 手写编解码（十种变体），types 模块保持零 Jackson 依赖 |
+| `domain/session/event/model/valobj/SessionHeader` | `harness_session_header` 行 VO | simplified | 第 07 站只留 sessionId / agentId / cwd / createdAt |
+| `domain/agent/service/compaction/BasicCompactionEngine` + `CompactionPayload` + `ConversationSummarizer` + `LlmConversationSummarizer` | `BasicCompactionEngine` | simplified | 第 07 站：阈值/保留 1/4/边界 seq 计算 + 独立 LLM 摘要器；砍掉 token 计量与多策略 |
+| `domain/session/conversation/ConversationQueryService` | 同名 + 多层查询接口 | simplified | 第 07 站：列表/消息/事件三个只读方法，直接基于事件存储投影 |
+| `domain/agent/service/ConversationHistory` | 同名 | simplified | 第 07 站支持压缩摘要投影（最近一次摘要替代被覆盖事件） |
+| `domain/session/event/adapter/repository/ISessionEventStore` | 同名 | simplified | 第 07 站加会话头读写；`listHeaders()` 保留给旧调试入口 |
 
 ## 5. api 模块
 
@@ -103,6 +109,8 @@
 | `cases/orchestration/StrategyHandler` + `AbstractStrategyRouter` | 同名 | same | 第 05 站：节点契约（null 继续 / 非 null 终止）+ `isEnd()`；基类把「下一个」固定成字段 |
 | `cases/orchestration/CasePipeline` | 同名 | simplified | 第 05 站：`of(name, root, contextFactory)` + `execute`；推进/日志/异常收敛/关闭上下文/32 步防环 |
 | `cases/orchestration/AgentMessageContext` | `AgentMessageDynamicContext` | simplified | 第 05 站：只留 agent/intent/template/turnResult + 四条 sink；原版的 approvalMode、sandboxRoots、attachSinks 留到 06 站 |
+| `cases/agent/AgentResolveNode` | 同名 | simplified | 第 07 站：内存无实例时按 agentId 查会话头并回放事件恢复；cwd 变更同步会话头 |
+| `cases/agent/AgentDispatchNode` | 同名 | simplified | 第 07 站：执行前按阈值压缩历史（摘要事件写在本轮 userMessage 之前）；摘要失败跳过 |
 | `cases/config/LlmRequestTemplateProvider` | 原版散在 AgentUseCase | simplified | 第 05 站抽出：渠道配置 → 请求模板，让节点保持零 Spring 注解 |
 | `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配。第 06 站给 Registry 注入审批矩阵/Broker/Hook/沙箱模式 |
 
@@ -112,6 +120,8 @@
 | --- | --- | --- | --- |
 | `infrastructure/config/HarnessApplicationConfig` | 同名 | simplified | 第 02 站：只装配 `deepSeekAdapter` + `llmRuntimePort`（把容器内所有 `LlmAdapter` Bean 按 `providerId` 注册进内存路由）；原版还注册 openai/ollama 适配器、`LlmAdapterFactory`、`ChannelPresets` 渠道路由与 fallbackFactory，留到 09 站。第 06 站加 `PermissionMatrix` / `RuntimeApprovalBroker` / `HookService` 三个 Bean |
 | `infrastructure/config/ApprovalSettings` + `SandboxSettings` | 原版散在 `@Value` 与 Port 里 | simplified | 第 06 站：`@ConfigurationProperties` 绑定 `harness.approval.*` / `harness.sandbox.*`；列表配置不用 `@Value` |
+| `infrastructure/dao/SessionEventMapper` / `SessionHeaderMapper` + `SessionEventRow` / `SessionHeaderRow` | `infrastructure/dao/*`（IHarnessSessionDao / ISessionEventDao / PO / Repository 多层） | simplified | 第 07 站：两个 MyBatis 注解 Mapper + record 行对象；砍掉 PO/Repository 转发层 |
+| `infrastructure/adapter/eventstore/JdbcSessionEventStore` | `JdbcSessionEventStore` | simplified | 第 07 站：整条事件 JSON 落 payload_json；循环单条 insert；无显式事务 |
 
 ## 8. trigger 模块
 
@@ -121,6 +131,7 @@
 | `trigger/service/stream/AgentStreamApi` | 同名 | simplified | 第 03 站：实现同名 `IAgentStreamApi`；`SseEmitter(0)` + 15s `:keepalive` + 60ms `DeltaBatch` 合批；帧名 `meta` / `chunk` / `reasoning` / `finish` / `done` / `error` 与原版一致；原版经 `IAgentApi` 门面调用例，本仓库直接调 `AgentUseCase`；`done` 暂未做“当前回合裁剪”（原版 `DonePayloads`，见差异笔记） |
 | `trigger/service/stream/DeltaBatch` | 同名 | same | 60ms 时间窗合批，锁内发送保证分片顺序；无后台线程，收尾由调用方 `flush()` |
 | `trigger/http/RuntimeApprovalController` | `trigger/http/command/RuntimeApprovalController` + `HarnessApproval*` 两套 | simplified | 第 06 站：`GET /api/harness/approvals/pending` + `POST /api/harness/approvals/{idOrSessionId}/resolve`；path 参数兼容审批 id 与会话 id，body 兼容 `verdict`/`decision` 与连字符写法；砍掉提交期审批的 Controller/Service/API 门面 |
+| `trigger/http/HarnessConsoleController` | `HarnessConsoleQueryController` | simplified | 第 07 站：`GET /api/harness/console/sessions`、`.../{id}/messages`、`.../{id}/events?afterSeq=`；只读、无鉴权与分页 |
 | （其余待第 03 站起逐个登记） | | | |
 
 ## 9. app 模块
@@ -161,3 +172,4 @@
 | 06 | 沙箱判定 | 放在 `ShellExecuteTool` / `FsWriteTool` 内部（`SandboxPolicy` 注入） | 原版是 `SandboxedShellExecutor` / `SandboxedFsService` 包装本地实现 | 工具是动作发起者，判定放这里少一层跳转；代价是每个工具自己记得调用，漏一个就是洞——所以策略对象必须随工具一起构造，不能事后 set |
 | 06 | 审批阻塞点 | `gate.check()` 在派发线程上同步阻塞，工具执行才进超时线程池 | 原版在 `ToolCallExecutor.checkApproval` 里同步调用 gate，结构一致 | 审批等待不能算进工具超时，否则「等人 10 分钟」会被 120s 工具超时打断 |
 | 06 | Hook 方言 | 只支持 Java 函数注册 | 原版支持 Claude Code / DSH 两套 JSON 协议方言与命令行 Hook | 我们还没有外部脚本生态；等第 12 站插件 SPI 起来后，在 `HookHandler` 上包一层协议适配即可，接口不用改 |
+| 07 | 落库时机 | 轮末由 Collect 节点批量落增量（`persistedSeq` 记进度） | 原版 `PersistingSessionLog` 覆写 append 逐条同步落库 | 逐 chunk 同步落库等于每条 SSE 增量一次 insert；批量写代价小得多。代价是进程在轮中途崩溃会丢掉这一轮（事件未落库），需要时可在 step 边界加 flush |

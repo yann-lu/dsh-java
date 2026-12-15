@@ -90,4 +90,16 @@ public final class SessionEventFactory {
     public static SessionEvent.Generic generic(SessionEventType type, String payload) {
         return new SessionEvent.Generic(0, now(), type, payload);
     }
+
+    /**
+     * 上下文压缩摘要（第 07 站）。
+     *
+     * @param summary          摘要正文
+     * @param coversThroughSeq 本次压缩覆盖到的最大事件 seq（回放时这段事件由摘要替代）
+     */
+    public static SessionEvent.Generic compaction(String summary, long coversThroughSeq) {
+        return generic(SessionEventType.SESSION_COMPACT,
+                cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.CompactionPayload
+                        .encode(summary, coversThroughSeq));
+    }
 }

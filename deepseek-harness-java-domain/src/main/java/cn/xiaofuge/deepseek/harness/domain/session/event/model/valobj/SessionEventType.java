@@ -31,6 +31,8 @@ public enum SessionEventType {
 
     // ── Session lifecycle ────────────────────────────────────────
     SESSION_END_SEED("session/end-seed", false),
+    /** 第 07 站：上下文压缩摘要事件（Generic 载体，不进入呈现面）。 */
+    SESSION_COMPACT("session/compact", false),
 
     // ── Plan mode ────────────────────────────────────────────────
     PLAN_MODE_CHANGE("plan/mode", false),

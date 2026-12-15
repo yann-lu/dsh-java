@@ -7,10 +7,13 @@ import cn.xiaofuge.deepseek.harness.cases.config.LlmRequestTemplateProvider;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.AgentMessageContext;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.CasePipeline;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.StrategyHandler;
+import cn.xiaofuge.deepseek.harness.domain.agent.model.valobj.AgentIntent;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentRunRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.BasicCompactionEngine;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.ConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.ReactLoopAgent;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
@@ -50,7 +53,10 @@ public class AgentMessageFactory {
     private final SystemPromptAssembler promptAssembler;
     private final AgentIntentClassifier intentClassifier;
     private final ConversationHistory conversationHistory;
+    private final BasicCompactionEngine compactionEngine;
+    private final ConversationSummarizer summarizer;
 
+    /** 兼容旧调用方（单测）：不压缩。 */
     public AgentMessageFactory(AgentRunRegistry agentRegistry,
                                ISessionEventStore sessionEventStore,
                                ILlmRuntimePort llmRuntimePort,
@@ -58,6 +64,21 @@ public class AgentMessageFactory {
                                SystemPromptAssembler promptAssembler,
                                AgentIntentClassifier intentClassifier,
                                ConversationHistory conversationHistory) {
+        this(agentRegistry, sessionEventStore, llmRuntimePort, templateProvider, promptAssembler,
+                intentClassifier, conversationHistory, null, null);
+    }
+
+    /** Spring 用这个构造器（有多个构造器时必须显式标注，否则容器找不到无参构造）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public AgentMessageFactory(AgentRunRegistry agentRegistry,
+                               ISessionEventStore sessionEventStore,
+                               ILlmRuntimePort llmRuntimePort,
+                               LlmRequestTemplateProvider templateProvider,
+                               SystemPromptAssembler promptAssembler,
+                               AgentIntentClassifier intentClassifier,
+                               ConversationHistory conversationHistory,
+                               BasicCompactionEngine compactionEngine,
+                               ConversationSummarizer summarizer) {
         this.agentRegistry = agentRegistry;
         this.sessionEventStore = sessionEventStore;
         this.llmRuntimePort = llmRuntimePort;
@@ -65,6 +86,8 @@ public class AgentMessageFactory {
         this.promptAssembler = promptAssembler;
         this.intentClassifier = intentClassifier;
         this.conversationHistory = conversationHistory;
+        this.compactionEngine = compactionEngine;
+        this.summarizer = summarizer;
     }
 
     /** 阻塞形态：所有 sink 都是空操作。 */
@@ -103,9 +126,9 @@ public class AgentMessageFactory {
                 new AgentCollectNode(sessionEventStore);
         StrategyHandler<AgentMessageRequestDTO, AgentMessageContext, AgentMessageResponseDTO> dispatch =
                 new AgentDispatchNode(reactLoopAgent, promptAssembler, conversationHistory,
-                        templateProvider, collect);
+                        templateProvider, compactionEngine, summarizer, collect);
         StrategyHandler<AgentMessageRequestDTO, AgentMessageContext, AgentMessageResponseDTO> intent =
                 new AgentIntentNode(intentClassifier, dispatch);
-        return new AgentResolveNode(agentRegistry, intent);
+        return new AgentResolveNode(agentRegistry, sessionEventStore, intent);
     }
 }

@@ -15,13 +15,15 @@ import cn.xiaofuge.deepseek.harness.domain.llm.adapter.ResolvedRetryPolicy;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
-import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.InMemorySessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.eventstore.JdbcSessionEventStore;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.InMemoryLlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapter;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapterOptions;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DirectSeekCatalogModel;
+import cn.xiaofuge.deepseek.harness.infrastructure.dao.SessionEventMapper;
+import cn.xiaofuge.deepseek.harness.infrastructure.dao.SessionHeaderMapper;
 
 /**
  * 基础设施装配配置。
@@ -82,12 +84,15 @@ public class HarnessApplicationConfig {
     }
 
     /**
-     * 装配会话事件存储（Stage 03 内存版）。
-     * <p>第 07 站换成 JDBC 实现时，只改这一处 Bean，领域与用例零改动。</p>
+     * 装配会话事件存储（第 07 站：JDBC 实现）。
+     *
+     * <p>接口没变、领域与用例没变——第 03 站把「只面向端口编程」定下来，
+     * 换实现只需要改这一行。单测仍可用 {@code InMemorySessionEventStore}。</p>
      */
     @Bean
-    public ISessionEventStore sessionEventStore() {
-        return new InMemorySessionEventStore();
+    public ISessionEventStore sessionEventStore(SessionEventMapper eventMapper,
+                                                SessionHeaderMapper headerMapper) {
+        return new JdbcSessionEventStore(eventMapper, headerMapper);
     }
 
     /**
