@@ -1,8 +1,98 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
-
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH 控制台 · 测试台</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
 <body>
-  dsh-java rebuilding
-  <p><a href="/debug.html">调试台</a> · <a href="/sse.html">SSE 测试台</a></p>
+<header class="topbar">
+  <div class="brand">DSH 控制台 <span class="brand-sub">测试台 v1</span></div>
+  <div class="topbar-fields">
+    <label>agentId <input id="agentId" value="console-1" autocomplete="off"></label>
+    <label>cwd <input id="cwd" placeholder="默认: 启动目录" autocomplete="off"></label>
+    <label>approvalMode
+      <select id="approvalMode">
+        <option value="">默认 (REQUEST_APPROVAL)</option>
+        <option value="AUTO_APPROVE">AUTO_APPROVE</option>
+        <option value="FULL_OPEN">FULL_OPEN</option>
+      </select>
+    </label>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左：对话 -->
+  <section class="chat-pane">
+    <div class="messages" id="messages">
+      <p class="placeholder">发一条消息开始。会触发工具时，工具卡片会出现在对话里；需要审批时到右侧「审批」处理。</p>
+    </div>
+    <form class="composer" id="composer">
+      <textarea id="message" rows="2" placeholder="输入消息，Enter 发送（Shift+Enter 换行）"></textarea>
+      <div class="composer-actions">
+        <span class="chat-status" id="chatStatus">就绪</span>
+        <button type="submit" id="sendBtn">发送</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 右：面板 -->
+  <aside class="side-pane">
+    <nav class="tabs">
+      <button class="tab active" data-tab="approvals">审批 <span class="badge" id="approvalBadge" hidden>0</span></button>
+      <button class="tab" data-tab="tasks">任务</button>
+      <button class="tab" data-tab="sessions">会话</button>
+    </nav>
+
+    <!-- 审批面板：运行期 + 提交期两个 Tab -->
+    <div class="panel active" id="panel-approvals">
+      <div class="sub-tabs">
+        <button class="sub-tab active" data-sub="runtime">运行期审批（工具调用）</button>
+        <button class="sub-tab" data-sub="task">提交期审批（任务）</button>
+        <button class="ghost" id="refreshApprovalsBtn">刷新</button>
+      </div>
+      <div class="sub-panel active" id="sub-runtime">
+        <p class="hint">工具执行前挂起等待裁决的调用。数据来自 GET /api/harness/approvals/pending。</p>
+        <div id="runtimeList" class="list"></div>
+      </div>
+      <div class="sub-panel" id="sub-task">
+        <p class="hint">停在 PENDING_APPROVAL 的任务。点「通过」后调用 POST /api/harness/approvals/{sessionId}/approve。</p>
+        <div id="taskList" class="list"></div>
+      </div>
+    </div>
+
+    <!-- 任务面板 -->
+    <div class="panel" id="panel-tasks">
+      <form id="taskForm" class="form">
+        <label>profileCode <input id="taskProfile" value="web" required></label>
+        <label>workspaceId <input id="taskWorkspace" value="default"></label>
+        <label>prompt
+          <textarea id="taskPrompt" rows="3" required placeholder="例如：用一句话说明什么是 ReAct"></textarea>
+        </label>
+        <fieldset class="tools">
+          <legend>启用工具（勾选需审批工具会让任务停在 PENDING_APPROVAL）</legend>
+          <label><input type="checkbox" value="fs_read" checked> fs_read</label>
+          <label><input type="checkbox" value="fs_write"> fs_write</label>
+          <label><input type="checkbox" value="shell_execute"> shell_execute</label>
+        </fieldset>
+        <button type="submit" id="submitTaskBtn">提交任务</button>
+      </form>
+      <div class="task-result" id="taskResult"></div>
+    </div>
+
+    <!-- 会话面板 -->
+    <div class="panel" id="panel-sessions">
+      <div class="sub-tabs">
+        <span class="hint inline">GET /api/harness/console/sessions</span>
+        <button class="ghost" id="refreshSessionsBtn">刷新</button>
+      </div>
+      <div id="sessionList" class="list"></div>
+      <div id="sessionDetail" class="session-detail"></div>
+    </div>
+  </aside>
+</main>
+
+<script src="/app.js"></script>
 </body>
 </html>

@@ -35,7 +35,7 @@
 | `app/.../resources/application.yml` 等配置 | 同名 | copied | 环境管道；api-key 走环境变量占位符 |
 | `app/.../resources/schema.sql` | 同名 | copied+ | DDL 整体拷入，**增补了全部列级 COMMENT 备注**（原版只有表级 `--` 注释）；表结构/索引/种子与原版一致 |
 | `app/.../resources/application.yml` | 同名 | copied+ | 环境管道；数据源改为本机 MySQL（localhost:3306），删除注释残留的示例密码 |
-| `app/.../resources/static/` | 同名 | missing（09） | 控制台页面属实现，第 09 站自己写 |
+| `app/.../resources/static/` | 同名 | simplified | 第 09 站控制台基线：`index.html` / `app.js` / `app.css` 从零编写（原生 JS、无 CDN）；原版为 207KB 完整控制台，后续站逐站补面板 |
 | `docs/rebuild-roadmap/` | 原项目同名目录 | copied | 15 站课程，从原工程拷入 |
 | `scripts/` | 原项目有 scripts/ | missing | 想要启动脚本时自己写 |
 | 全部 Java 源码 | — | missing | 本仓库要填的内容，逐站登记到下面各表 |
@@ -153,7 +153,7 @@
 | --- | --- | --- | --- |
 | `app/.../app/Application.java` | 同名 | same | 从 0 手写（G1.1）：全包扫描 + @MapperScan |
 | `app/.../app/StartupInfoRunner.java` | 同名 | simplified | ApplicationRunner 打印端口/profile/脱敏数据源（G1.3 教练代笔，teach-back 通过） |
-| `app/.../resources/static/index.html` | 同名 | simplified | 占位页 "dsh-java rebuilding"（G1.4）；原版为完整控制台，第 09 站先做最小测试台，后续逐站补面板 |
+| `app/.../resources/static/index.html` + `app.js` + `app.css` | 同名 | simplified | 第 09 站：对话/审批/任务/会话四个功能区；旧 `sse.html`/`debug.html` 保留 |
 
 ---
 
@@ -166,7 +166,7 @@
 | 无 `plugins/sample-tools-plugin`、`plugins/deepseek-harness-plugin-archetype` 模块 | 有 | 第 13 站（Java 插件 SPI）内容，提前建空模块无意义 | 第 13 站补 |
 | types POM 无 SCM/licenses/developers/发布插件注释 | 有 | 原作者的中央仓库发布管道，与架构无关 | 永久省略 |
 | app POM 无 sample-tools-plugin 依赖及 JAR 拷贝执行 | 有 | 同 plugins 模块，第 13 站内容 | 第 13 站补 |
-| `static/` 目录为空 | 有控制台页面 | 控制台基线是第 09 站实现内容 | 第 09 站自己写 |
+| 控制台为原生 JS 单页（无构建链、无 CDN） | 原版为完整控制台（207KB app.js + 本地化 marked/DOMPurify 等） | 第 09 站只做测试台基线，Markdown 渲染与安全库留到第 15 站 | 第 15 站补 |
 | 审批 REST 两个端点 | 提交期审批 + 运行期审批各一套 API/Controller/Service | 本站只有运行期审批（工具执行前挂起）；提交期审批要等第 08 站有任务对象才有意义 | 第 08 站已补：`/tasks/submit`、`/tasks/pending`、`/approvals/{sessionId}/approve` |
 | 提交期审批不按执行画像强制（ignored `harness.approval.required-profiles: [web]`） | 原版 web 画像一律待审批 | 与第 08 站验收「web + 无工具 = 直接 COMPLETED」矛盾；本站按「启用工具是否命中权限矩阵」判定 | 需要时可在 `TaskSubmissionService.needsApproval` 加一行画像判断 |
 | 任务生命周期事件不写 `harness_session_event_log` | 原版写 task/submitted 等事件 | 与 Agent 对话事件共享 `(session_id, seq)` 唯一键，要先解决 seq 归属 | 状态以 `harness_session.status` 为准，第 12 站做工作流时再统一 |
