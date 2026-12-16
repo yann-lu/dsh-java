@@ -30,12 +30,12 @@
 | 本仓库 | 原项目 | 状态 | 备注 |
 | --- | --- | --- | --- |
 | `pom.xml`（父） | 同名 | copied | 坐标 `-zero` 后缀、版本 0.1.0；其余（Spring Boot 3.3.2 / Java 17 / 插件管理）一致 |
-| 7 个模块 POM | 同名 | copied | 依赖方向一致；去掉了 types 的 SCM/发布元数据和 app 的 sample-tools-plugin（第 12 站补） |
+| 7 个模块 POM | 同名 | copied | 依赖方向一致；去掉了 types 的 SCM/发布元数据和 app 的 sample-tools-plugin（第 13 站补） |
 | 全部包目录树 | 同名 | copied | 425 个目录 1:1 铺好，空目录为架构地图 |
 | `app/.../resources/application.yml` 等配置 | 同名 | copied | 环境管道；api-key 走环境变量占位符 |
 | `app/.../resources/schema.sql` | 同名 | copied+ | DDL 整体拷入，**增补了全部列级 COMMENT 备注**（原版只有表级 `--` 注释）；表结构/索引/种子与原版一致 |
 | `app/.../resources/application.yml` | 同名 | copied+ | 环境管道；数据源改为本机 MySQL（localhost:3306），删除注释残留的示例密码 |
-| `app/.../resources/static/` | 同名 | missing（14） | 控制台页面属实现，第 14 站自己写 |
+| `app/.../resources/static/` | 同名 | missing（09） | 控制台页面属实现，第 09 站自己写 |
 | `docs/rebuild-roadmap/` | 原项目同名目录 | copied | 15 站课程，从原工程拷入 |
 | `scripts/` | 原项目有 scripts/ | missing | 想要启动脚本时自己写 |
 | 全部 Java 源码 | — | missing | 本仓库要填的内容，逐站登记到下面各表 |
@@ -153,7 +153,7 @@
 | --- | --- | --- | --- |
 | `app/.../app/Application.java` | 同名 | same | 从 0 手写（G1.1）：全包扫描 + @MapperScan |
 | `app/.../app/StartupInfoRunner.java` | 同名 | simplified | ApplicationRunner 打印端口/profile/脱敏数据源（G1.3 教练代笔，teach-back 通过） |
-| `app/.../resources/static/index.html` | 同名 | simplified | 占位页 "dsh-java rebuilding"（G1.4）；原版为完整控制台，第 14 站自己重写 |
+| `app/.../resources/static/index.html` | 同名 | simplified | 占位页 "dsh-java rebuilding"（G1.4）；原版为完整控制台，第 09 站先做最小测试台，后续逐站补面板 |
 
 ---
 
@@ -163,13 +163,13 @@
 | --- | --- | --- | --- |
 | 父 POM 坐标 `deepseek-harness-java-zero` | `deepseek-harness-java` | 避免与原工程/个人版在 IDE、本地仓库混淆 | 永久保留 |
 | 版本 `0.1.0` | `0.1.7` | 独立版本线，从零开始计 | 永久保留 |
-| 无 `plugins/sample-tools-plugin`、`plugins/deepseek-harness-plugin-archetype` 模块 | 有 | 第 12 站（Java 插件 SPI）内容，提前建空模块无意义 | 第 12 站补 |
+| 无 `plugins/sample-tools-plugin`、`plugins/deepseek-harness-plugin-archetype` 模块 | 有 | 第 13 站（Java 插件 SPI）内容，提前建空模块无意义 | 第 13 站补 |
 | types POM 无 SCM/licenses/developers/发布插件注释 | 有 | 原作者的中央仓库发布管道，与架构无关 | 永久省略 |
-| app POM 无 sample-tools-plugin 依赖及 JAR 拷贝执行 | 有 | 同 plugins 模块，第 12 站内容 | 第 12 站补 |
-| `static/` 目录为空 | 有控制台页面 | 控制台是第 14 站实现内容 | 第 14 站自己写 |
+| app POM 无 sample-tools-plugin 依赖及 JAR 拷贝执行 | 有 | 同 plugins 模块，第 13 站内容 | 第 13 站补 |
+| `static/` 目录为空 | 有控制台页面 | 控制台基线是第 09 站实现内容 | 第 09 站自己写 |
 | 审批 REST 两个端点 | 提交期审批 + 运行期审批各一套 API/Controller/Service | 本站只有运行期审批（工具执行前挂起）；提交期审批要等第 08 站有任务对象才有意义 | 第 08 站已补：`/tasks/submit`、`/tasks/pending`、`/approvals/{sessionId}/approve` |
 | 提交期审批不按执行画像强制（ignored `harness.approval.required-profiles: [web]`） | 原版 web 画像一律待审批 | 与第 08 站验收「web + 无工具 = 直接 COMPLETED」矛盾；本站按「启用工具是否命中权限矩阵」判定 | 需要时可在 `TaskSubmissionService.needsApproval` 加一行画像判断 |
-| 任务生命周期事件不写 `harness_session_event_log` | 原版写 task/submitted 等事件 | 与 Agent 对话事件共享 `(session_id, seq)` 唯一键，要先解决 seq 归属 | 状态以 `harness_session.status` 为准，第 11 站做工作流时再统一 |
+| 任务生命周期事件不写 `harness_session_event_log` | 原版写 task/submitted 等事件 | 与 Agent 对话事件共享 `(session_id, seq)` 唯一键，要先解决 seq 归属 | 状态以 `harness_session.status` 为准，第 12 站做工作流时再统一 |
 
 ---
 
@@ -186,7 +186,7 @@
 | 03 | `SurfaceProjector` / `SurfaceEventType` | 初版把 chunk 当 surface 事件并逐片 Append；修正后只投影 USER_MESSAGE / ASSISTANT_MESSAGE，chunk 走 SSE | 原版同样把 chunk 排除在 surface 之外 | chunk 是实时通道素材，不是回放渲染真相；混在一起会把 reasoning 追加进助手气泡 |
 | 06 | 沙箱判定 | 放在 `ShellExecuteTool` / `FsWriteTool` 内部（`SandboxPolicy` 注入） | 原版是 `SandboxedShellExecutor` / `SandboxedFsService` 包装本地实现 | 工具是动作发起者，判定放这里少一层跳转；代价是每个工具自己记得调用，漏一个就是洞——所以策略对象必须随工具一起构造，不能事后 set |
 | 06 | 审批阻塞点 | `gate.check()` 在派发线程上同步阻塞，工具执行才进超时线程池 | 原版在 `ToolCallExecutor.checkApproval` 里同步调用 gate，结构一致 | 审批等待不能算进工具超时，否则「等人 10 分钟」会被 120s 工具超时打断 |
-| 06 | Hook 方言 | 只支持 Java 函数注册 | 原版支持 Claude Code / DSH 两套 JSON 协议方言与命令行 Hook | 我们还没有外部脚本生态；等第 12 站插件 SPI 起来后，在 `HookHandler` 上包一层协议适配即可，接口不用改 |
+| 06 | Hook 方言 | 只支持 Java 函数注册 | 原版支持 Claude Code / DSH 两套 JSON 协议方言与命令行 Hook | 我们还没有外部脚本生态；等第 13 站插件 SPI 起来后，在 `HookHandler` 上包一层协议适配即可，接口不用改 |
 | 07 | 落库时机 | 轮末由 Collect 节点批量落增量（`persistedSeq` 记进度） | 原版 `PersistingSessionLog` 覆写 append 逐条同步落库 | 逐 chunk 同步落库等于每条 SSE 增量一次 insert；批量写代价小得多。代价是进程在轮中途崩溃会丢掉这一轮（事件未落库），需要时可在 step 边界加 flush |
 | 08 | 状态流转 | 单句 `UPDATE ... WHERE status = from` CAS + 小事务，模型调用在事务外 | 原版状态机完整但事务边界靠调用方约定 | 把「状态机约束 + 并发唯一推进 + 幂等基础」压进一条 SQL；`HarnessStatus.canTransitionTo` 只做可读规则与单测断言 |
 | 08 | 任务执行 | `AgentTaskExecutionPort` 复用完整 Agent 链路（agentId = sessionId） | 原版 `HarnessExecutionService` 直接调模型端口，不走 ReAct | 复用 ReAct/工具/落库，任务对话可直接用第 07 站控制台查询 |

@@ -38,7 +38,7 @@
 
 ---
 
-## 3. 五条重建金规则
+## 3. 六条重建金规则
 
 这五条决定了你写出来的东西是不是“这个项目的架构”，而不只是“能跑的代码”。
 
@@ -63,6 +63,9 @@
 
 ---
 
+6. **控制台随站演进**（第 09 站起）
+   第 09 站先交付控制台基线（测试台）；之后每一站新增的后端接口，都要在控制台补上对应面板/控件，并在浏览器里走一遍验收。接口没有界面可点不算完成。
+
 ## 4. 总体阶段图
 
 ```mermaid
@@ -75,15 +78,20 @@ flowchart LR
     S6 --> S7["07 持久化与回放"]
     S7 --> S8["08 任务生命周期"]
 
-    S2 --> S9["09 模型设置与路由"]
-    S4 --> S10["10 工作区·终端·后台任务"]
-    S5 --> S11["11 目标·计划·待办·工作流"]
+    S8 --> S9["09 Web 控制台基线（测试台）"]
 
-    S6 --> S12["12 Java 插件 SPI"]
-    S12 --> S13["13 Node·MCP·Skills·Subagent"]
+    S9 --> S10["10 模型设置与路由"]
+    S9 --> S11["11 工作区·终端·后台任务"]
+    S9 --> S12["12 目标·计划·待办·工作流"]
+    S9 --> S13["13 Java 插件 SPI"]
+    S13 --> S14["14 Node·MCP·Skills·Subagent"]
 
-    S11 --> S14["14 Web 控制台与生产化"]
-    S8 --> S15["15 数字人·协作·A2A（可选）"]
+    S10 --> S15["15 生产化与可观测性"]
+    S12 --> S15
+    S14 --> S15
+
+    S8 --> S16["16 数字人·协作·A2A（可选）"]
+    S13 --> S16
 ```
 
 ---
@@ -100,13 +108,16 @@ flowchart LR
 | 06 | 审批·Hook·沙箱 | 高风险工具挂起审批，越界命令被拦截 | task.permission/approval / sandbox / hooks | L | 05 |
 | 07 | 持久化与回放 | 重启后按 agentId 恢复会话，长上下文压缩 | session.event / repository / schema | L | 06 |
 | 08 | 任务生命周期 | 提交 → 权限 → 审批 → 入队 → 执行 | case.task / domain.task | M | 07 |
-| 09 | 模型设置与路由 | 数据库渠道可切换，新增 provider 不改 Bean | runtime.setting / channel / llm | M | 02, 07 |
-| 10 | 工作区·终端·后台任务 | 多工作区、交互终端、后台 Job | workspace / terminal / jobs | M | 04, 05 |
-| 11 | 目标·计划·待办·工作流 | Goal / Plan / Todo / Workflow / Schedule | goal / plan / todo / workflow / schedule | L | 05, 07 |
-| 12 | Java 插件 SPI | 安装 JAR → 激活 → Agent 看到插件工具 | types.spi / domain.plugin / infra.plugin | L | 06, 07 |
-| 13 | Node·MCP·Skills·Subagent | 四种外部扩展面全部可用 | plugin.bridge / mcp / skill / subagent | L | 12 |
-| 14 | Web 控制台与生产化 | 浏览器对话、审批、插件管理、Docker 启动 | app.static / trigger.filter / dev-ops | L | 08, 11 |
-| 15 | 数字人·协作·A2A（可选） | 数字人房间、协作任务、AgentCard | digitalhuman / collaboration / A2A | M | 08, 12 |
+| 09 | Web 控制台基线（测试台） | 浏览器里能对话、处理两种审批、提交任务、回放会话 | app.static / trigger | M | 08 |
+| 10 | 模型设置与路由 | 数据库渠道可切换，新增 provider 不改 Bean；控制台设置页 | runtime.setting / channel / llm | M | 02, 07, 09 |
+| 11 | 工作区·终端·后台任务 | 多工作区、交互终端、后台 Job；控制台对应面板 | workspace / terminal / jobs | M | 04, 05, 09 |
+| 12 | 目标·计划·待办·工作流 | Goal / Plan / Todo / Workflow / Schedule；控制台对应面板 | goal / plan / todo / workflow / schedule | L | 05, 07, 09 |
+| 13 | Java 插件 SPI | 安装 JAR → 激活 → Agent 看到插件工具；控制台插件管理 | types.spi / domain.plugin / infra.plugin | L | 06, 07, 09 |
+| 14 | Node·MCP·Skills·Subagent | 四种外部扩展面全部可用；控制台对应面板 | plugin.bridge / mcp / skill / subagent | L | 13, 09 |
+| 15 | 生产化与可观测性 | API Key 认证、Docker、H2/MySQL、脱敏配置、控制台收尾 | trigger.filter / dev-ops | M | 09–14 |
+| 16 | 数字人·协作·A2A（可选） | 数字人房间、协作任务、AgentCard | digitalhuman / collaboration / A2A | M | 08, 13 |
+
+> **2026-12-16 计划调整**：原第 14 站拆成两半——「Web 控制台」前移为第 09 站（测试台，之后每站把接口接进页面）；认证/部署/可观测性顺延为第 15 站；数字人顺延为第 16 站。
 
 **体量约定**：S ≈ 0.5–1 天；M ≈ 1–2 天；L ≈ 2–3 天。按每天 4–6 小时有效学习估算，全程约 5–7 周。
 

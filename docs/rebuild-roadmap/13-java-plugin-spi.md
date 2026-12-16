@@ -1,6 +1,6 @@
-# 第 12 站 · Java 插件 SPI 与生命周期
+# 第 13 站 · Java 插件 SPI 与生命周期
 
-> 阶段：P3 扩展与交付 · 体量：L（2–3 天） · 前置：06、07
+> 阶段：P3 扩展与交付 · 体量：L（2–3 天） · 前置：06、07、09
 
 ## 这一站完成什么
 
@@ -20,6 +20,8 @@ install → activate → run → disable → uninstall
 - 理解 Java SPI、URLClassLoader、ServiceLoader
 
 ## 任务清单
+
+> **控制台对接（第 09 站约定）**：本站新增的接口要接进控制台对应面板，并在浏览器里走一遍验收；没有界面可测的接口不算完成。
 
 1. 在 `types` 定义插件 SPI：
    - `JavaHarnessPlugin`
@@ -132,4 +134,5 @@ curl -X POST http://localhost:8090/api/harness/plugins/activate \
 - [ ] 停用后工具消失
 - [ ] 替换 JAR 能热重载
 - [ ] 插件工具经过 Hook/审批链
-- [ ] 打 tag：`stage-12`
+- [ ] 控制台对应面板已接线并可在浏览器验收
+- [ ] 打 tag：`stage-13`

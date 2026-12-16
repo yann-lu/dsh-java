@@ -1,6 +1,6 @@
-# 第 13 站 · Node Bridge、MCP、Skills 与 Subagent
+# 第 14 站 · Node Bridge、MCP、Skills 与 Subagent
 
-> 阶段：P3 扩展与交付 · 体量：L（2–3 天） · 前置：12
+> 阶段：P3 扩展与交付 · 体量：L（2–3 天） · 前置：13、09
 
 ## 这一站完成什么
 
@@ -19,6 +19,8 @@
 - Claude Code / Codex 可选，没有就先用进程内 Subagent
 
 ## 任务清单
+
+> **控制台对接（第 09 站约定）**：本站新增的接口要接进控制台对应面板，并在浏览器里走一遍验收；没有界面可测的接口不算完成。
 
 ### 13.1 Node Bridge
 
@@ -148,4 +150,5 @@ curl -s http://localhost:8090/api/harness/plugins/inventory
 - [ ] Skill 能被发现并使用
 - [ ] Subagent 能返回结果且进程被清理
 - [ ] 有至少一个扩展链路的集成测试
-- [ ] 打 tag：`stage-13`
+- [ ] 控制台对应面板已接线并可在浏览器验收
+- [ ] 打 tag：`stage-14`
