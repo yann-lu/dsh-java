@@ -79,14 +79,16 @@ class BasicCompactionEngineTest {
             session.append(SessionEventFactory.turnEnd(new cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason.Completed()));
         }
         BasicCompactionEngine engine = new BasicCompactionEngine(1, 2);
+        cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory history =
+                new cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory();
 
         // 投影消息顺序：user1(seq1), answer1(seq3), user2(seq6), answer2(seq8), user3(seq11), answer3(seq13)
-        long covers = engine.coversThroughSeq(session, 4);
+        long covers = engine.coversThroughSeq(history.projectedSeqs(session), 4);
         assertEquals(8, covers, "第 4 条消息（第二轮回答）对应的事件 seq");
 
         // 如果已经有过一次压缩（覆盖到 seq8），下一次的投影里摘要消息占第 1 个位置
         session.append(SessionEventFactory.compaction("旧摘要", covers));
-        long second = engine.coversThroughSeq(session, 2);
+        long second = engine.coversThroughSeq(history.projectedSeqs(session), 2);
         assertEquals(11, second, "摘要算第 1 条，第二条是第三轮 user（seq11）");
     }
 }

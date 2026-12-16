@@ -83,7 +83,26 @@ public class ConversationHistory {
                 new MessageSource.PluginSource("compaction"));
     }
 
+    /**
+     * 投影出的每条消息对应的「事件 seq」。
+     *
+     * <p>给压缩引擎算 {@code coversThroughSeq} 用：消息列表是事件流的投影，
+     * 两者一一对应但不共享编号。这个方法和 {@link #project} 共用同一段遍历
+     * （{@link #projectEntries}），投影规则只有一处，不会漂移。</p>
+     */
+    public List<Long> projectedSeqs(SessionLog session) {
+        return projectEntries(session.events()).stream().map(Projected::seq).toList();
+    }
+
+    /** 一次投影的最小单元：来源事件 seq + 投影出的消息。 */
+    private record Projected(long seq, Message message) {
+    }
+
     private List<Message> project(List<SessionEvent> events) {
+        return projectEntries(events).stream().map(Projected::message).toList();
+    }
+
+    private List<Projected> projectEntries(List<SessionEvent> events) {
         SessionEvent.Generic latestCompact = null;
         for (SessionEvent event : events) {
             if (event instanceof SessionEvent.Generic g && g.type() == SessionEventType.SESSION_COMPACT) {
@@ -91,12 +110,13 @@ public class ConversationHistory {
             }
         }
         long coveredThrough = 0;
-        List<Message> conversation = new ArrayList<>();
+        List<Projected> entries = new ArrayList<>();
         if (latestCompact != null) {
             CompactionPayload payload = CompactionPayload.decode(latestCompact.payload());
             if (payload != null && payload.summary() != null && !payload.summary().isBlank()) {
                 coveredThrough = payload.coversThroughSeq();
-                conversation.add(summaryMessage(payload.summary(), coveredThrough));
+                entries.add(new Projected(latestCompact.seq(),
+                        summaryMessage(payload.summary(), coveredThrough)));
             }
         }
 
@@ -105,14 +125,14 @@ public class ConversationHistory {
                 continue;
             }
             if (event instanceof SessionEvent.UserMessage e) {
-                conversation.add(e.data().message());
+                entries.add(new Projected(event.seq(), e.data().message()));
             } else if (event instanceof SessionEvent.AssistantMessage e) {
-                conversation.add(e.data().message());
+                entries.add(new Projected(event.seq(), e.data().message()));
             } else if (event instanceof SessionEvent.ToolResult e) {
-                conversation.add(toToolMessage(e));
+                entries.add(new Projected(event.seq(), toToolMessage(e)));
             }
         }
-        return conversation;
+        return entries;
     }
 
     /**

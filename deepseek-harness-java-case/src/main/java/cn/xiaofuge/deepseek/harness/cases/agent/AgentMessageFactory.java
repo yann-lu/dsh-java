@@ -7,7 +7,6 @@ import cn.xiaofuge.deepseek.harness.cases.config.LlmRequestTemplateProvider;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.AgentMessageContext;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.CasePipeline;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.StrategyHandler;
-import cn.xiaofuge.deepseek.harness.domain.agent.model.valobj.AgentIntent;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentRunRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;

@@ -4,11 +4,7 @@ import cn.xiaofuge.deepseek.harness.domain.model.entity.Message;
 import cn.xiaofuge.deepseek.harness.domain.model.valobj.ContentBlock;
 import cn.xiaofuge.deepseek.harness.domain.model.valobj.TextBlock;
 import cn.xiaofuge.deepseek.harness.domain.model.valobj.ToolCallBlock;
-import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionEvent;
-import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionLog;
-import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SessionEventType;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -99,48 +95,18 @@ public class BasicCompactionEngine {
     }
 
     /**
-     * 第 oldCount 条「投影消息」对应的事件 seq，作为摘要的覆盖边界。
+     * 第 oldCount 条「投影消息」对应的覆盖边界事件 seq。
      *
-     * <p>为什么要回到事件流里算：消息列表是事件流的投影，两者一一对应但不共享 seq。
-     * 摘要事件必须记住「我替代到哪一条事件为止」，否则恢复时无法判断该跳过哪些。
-     * 上一次压缩产生的摘要消息也占一个位置（它的边界是那条压缩事件的 seq）。</p>
+     * <p>投影规则在 {@link cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory}，
+     * 这里只负责从「消息序号」换算到「事件 seq」——同一份规则不在两个地方各写一遍。</p>
+     *
+     * <p>上一次压缩产生的摘要消息也占一个位置（边界是那条压缩事件的 seq），
+     * {@code projectedSeqs} 已经把这一步算好了。</p>
      *
      * @return 0 表示算不出来（调用方应跳过压缩）
      */
-    public long coversThroughSeq(SessionLog session, int oldCount) {
-        if (oldCount <= 0) {
-            return 0;
-        }
-        List<SessionEvent> events = session.events();
-
-        // 找到最近一次压缩：它本身在投影里是一条摘要消息
-        SessionEvent.Generic latestCompact = null;
-        for (SessionEvent event : events) {
-            if (event instanceof SessionEvent.Generic g && g.type() == SessionEventType.SESSION_COMPACT) {
-                latestCompact = g;
-            }
-        }
-        long covered = 0;
-        if (latestCompact != null) {
-            CompactionPayload payload = CompactionPayload.decode(latestCompact.payload());
-            covered = payload == null ? 0 : payload.coversThroughSeq();
-        }
-
-        List<Long> projectedSeqs = new ArrayList<>();
-        if (latestCompact != null) {
-            projectedSeqs.add(latestCompact.seq());
-        }
-        for (SessionEvent event : events) {
-            if (event.seq() <= covered) {
-                continue;
-            }
-            if (event instanceof SessionEvent.UserMessage
-                    || event instanceof SessionEvent.AssistantMessage
-                    || event instanceof SessionEvent.ToolResult) {
-                projectedSeqs.add(event.seq());
-            }
-        }
-        if (projectedSeqs.isEmpty()) {
+    public long coversThroughSeq(List<Long> projectedSeqs, int oldCount) {
+        if (oldCount <= 0 || projectedSeqs == null || projectedSeqs.isEmpty()) {
             return 0;
         }
         return projectedSeqs.get(Math.min(oldCount, projectedSeqs.size()) - 1);

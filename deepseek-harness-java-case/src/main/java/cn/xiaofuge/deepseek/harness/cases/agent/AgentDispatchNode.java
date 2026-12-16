@@ -169,7 +169,7 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
             return conversation;
         }
         List<Message> old = compactionEngine.oldMessages(conversation);
-        long coversThrough = compactionEngine.coversThroughSeq(session, old.size());
+        long coversThrough = compactionEngine.coversThroughSeq(history.projectedSeqs(session), old.size());
         if (old.isEmpty() || coversThrough <= 0) {
             return conversation;
         }

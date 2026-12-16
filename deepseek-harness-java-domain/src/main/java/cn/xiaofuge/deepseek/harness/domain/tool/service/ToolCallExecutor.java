@@ -57,10 +57,23 @@ import java.util.concurrent.TimeoutException;
  */
 public class ToolCallExecutor {
 
+    /**
+     * 工具执行工作线程池：所有执行器共用一份，daemon 线程。
+     *
+     * <p>为什么是 static：以前每个 {@code AgentRun} 建一个 {@code ToolCallExecutor}，
+     * 每个执行器又建一个线程池，而线程池从不 shutdown——会话越多泄漏越多。
+     * 池本身是无状态的（只负责「把阻塞的 tool.execute 挪出驱动线程」），
+     * 共享一份既省资源又没有生命周期要管。</p>
+     */
+    private static final ExecutorService WORKER = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "tool-executor");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private final ToolRegistry registry;
     private final SessionLog session;
     private final ObjectMapper objectMapper;
-    private final ExecutorService worker;
     private final long timeoutMs;
 
     /** 可空：为空时等价 allowAll。装配层按会话注入。 */
@@ -74,11 +87,6 @@ public class ToolCallExecutor {
         this.session = session;
         this.objectMapper = new ObjectMapper();
         this.timeoutMs = timeoutMs;
-        this.worker = Executors.newCachedThreadPool(runnable -> {
-            Thread thread = new Thread(runnable, "tool-executor");
-            thread.setDaemon(true);
-            return thread;
-        });
     }
 
     /** 注入审批门禁；传 null 表示恢复「全部放行」。 */
@@ -153,7 +161,7 @@ public class ToolCallExecutor {
         }
 
         // ── 3. 真正执行 ─────────────────────────────────────────────────
-        Future<ToolExecutionResult> future = worker.submit(() -> tool.execute(args));
+        Future<ToolExecutionResult> future = WORKER.submit(() -> tool.execute(args));
         ToolExecutionResult result;
         try {
             result = future.get(timeoutMs, TimeUnit.MILLISECONDS);
