@@ -127,4 +127,14 @@ public class HarnessApplicationConfig {
         return new HookService();
     }
 
+    /** 任务持久化端口（第 08 站）：JdbcTaskRepository 负责两处小事务与 CAS 状态迁移。 */
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.task.adapter.repository.ITaskRepository taskRepository(
+            cn.xiaofuge.deepseek.harness.infrastructure.dao.TaskRepositoryMapper mapper,
+            ObjectMapper objectMapper,
+            @Value("${harness.llm.deepseek.default-model:deepseek-v4.1-flash}") String defaultModel) {
+        return new cn.xiaofuge.deepseek.harness.infrastructure.adapter.task.JdbcTaskRepository(
+                mapper, objectMapper, defaultModel);
+    }
+
 }

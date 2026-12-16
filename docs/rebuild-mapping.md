@@ -87,6 +87,13 @@
 | `domain/session/conversation/ConversationQueryService` | 同名 + 多层查询接口 | simplified | 第 07 站：列表/消息/事件三个只读方法，直接基于事件存储投影 |
 | `domain/agent/service/ConversationHistory` | 同名 | simplified | 第 07 站支持压缩摘要投影（最近一次摘要替代被覆盖事件） |
 | `domain/session/event/adapter/repository/ISessionEventStore` | 同名 | simplified | 第 07 站加会话头读写；`listHeaders()` 保留给旧调试入口 |
+| `domain/task/model/valobj/HarnessStatus` | `HarnessStatusEnumVO` | simplified | 第 08 站：六状态 + `canTransitionTo`；原版是共享 VO 枚举 |
+| `domain/task/model/entity/HarnessTask` + `SubmitTaskCommand` / `TaskSubmissionResult` / `TaskExecutionResult` | `task/queue` + `submission` 各套 VO | simplified | 第 08 站收成 record |
+| `domain/task/adapter/repository/ITaskRepository` | `IHarnessTaskQueueRepository` 等 | simplified | 第 08 站：`save` + `transition(from,to)` CAS + `findByStatus` |
+| `domain/task/execution/adapter/port/ITaskExecutionPort` | `IModelExecutionPort` | simplified | 第 08 站：`execute(sessionId, prompt, enabledTools)`，失败收成 `TaskExecutionOutcome` |
+| `domain/task/service/TaskSubmissionService` | 5 节点提交策略树 + 3 Filter + 2 策略服务 | simplified | 第 08 站：校验 / 工具解析 / 审批判定 / 落库 / 执行五步顺序代码 |
+| `domain/task/service/HarnessExecutionService` | 同名 | simplified | 第 08 站：CAS 抢执行权、PENDING_APPROVAL 抛异常、失败落 FAILED、幂等 |
+| `domain/task/service/TaskApprovalService` | `ApprovalCommandService` + `ApprovalQueryService` | simplified | 第 08 站：提交期审批 + 待审批列表 |
 
 ## 5. api 模块
 
@@ -111,6 +118,8 @@
 | `cases/orchestration/AgentMessageContext` | `AgentMessageDynamicContext` | simplified | 第 05 站：只留 agent/intent/template/turnResult + 四条 sink；原版的 approvalMode、sandboxRoots、attachSinks 留到 06 站 |
 | `cases/agent/AgentResolveNode` | 同名 | simplified | 第 07 站：内存无实例时按 agentId 查会话头并回放事件恢复；cwd 变更同步会话头 |
 | `cases/agent/AgentDispatchNode` | 同名 | simplified | 第 07 站：执行前按阈值压缩历史（摘要事件写在本轮 userMessage 之前）；摘要失败跳过 |
+| `cases/task/HarnessTaskUseCase` | `SubmitHarnessTaskCaseImpl` + `ApprovalCommandCaseImpl` + 策略树工厂 | simplified | 第 08 站：DTO ↔ 领域命令/结果翻译的薄壳 |
+| `cases/task/AgentTaskExecutionPort` | `execution/adapter/port/IModelExecutionPort` 实现 | simplified | 第 08 站：复用 Agent 链路执行任务 prompt；agentId = sessionId |
 | `cases/config/LlmRequestTemplateProvider` | 原版散在 AgentUseCase | simplified | 第 05 站抽出：渠道配置 → 请求模板，让节点保持零 Spring 注解 |
 | `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配。第 06 站给 Registry 注入审批矩阵/Broker/Hook/沙箱模式 |
 
@@ -122,6 +131,8 @@
 | `infrastructure/config/ApprovalSettings` + `SandboxSettings` | 原版散在 `@Value` 与 Port 里 | simplified | 第 06 站：`@ConfigurationProperties` 绑定 `harness.approval.*` / `harness.sandbox.*`；列表配置不用 `@Value` |
 | `infrastructure/dao/SessionEventMapper` / `SessionHeaderMapper` + `SessionEventRow` / `SessionHeaderRow` | `infrastructure/dao/*`（IHarnessSessionDao / ISessionEventDao / PO / Repository 多层） | simplified | 第 07 站：两个 MyBatis 注解 Mapper + record 行对象；砍掉 PO/Repository 转发层 |
 | `infrastructure/adapter/eventstore/JdbcSessionEventStore` | `JdbcSessionEventStore` | simplified | 第 07 站：整条事件 JSON 落 payload_json；循环单条 insert；无显式事务 |
+| `infrastructure/dao/TaskRepositoryMapper` + `TaskRow` / `TaskSessionRow` / `TaskViewRow` | `infrastructure/dao/*Task*` | simplified | 第 08 站：任务/会话写入 + CAS 条件 UPDATE + JOIN 按状态查询 |
+| `infrastructure/adapter/task/JdbcTaskRepository` | 原版任务/会话两个 Repository | simplified | 第 08 站：两处小事务（save / transition），status 以 harness_session 为准 |
 
 ## 8. trigger 模块
 
@@ -132,6 +143,8 @@
 | `trigger/service/stream/DeltaBatch` | 同名 | same | 60ms 时间窗合批，锁内发送保证分片顺序；无后台线程，收尾由调用方 `flush()` |
 | `trigger/http/RuntimeApprovalController` | `trigger/http/command/RuntimeApprovalController` + `HarnessApproval*` 两套 | simplified | 第 06 站：`GET /api/harness/approvals/pending` + `POST /api/harness/approvals/{idOrSessionId}/resolve`；path 参数兼容审批 id 与会话 id，body 兼容 `verdict`/`decision` 与连字符写法；砍掉提交期审批的 Controller/Service/API 门面 |
 | `trigger/http/HarnessConsoleController` | `HarnessConsoleQueryController` | simplified | 第 07 站：`GET /api/harness/console/sessions`、`.../{id}/messages`、`.../{id}/events?afterSeq=`；只读、无鉴权与分页 |
+| `trigger/http/HarnessTaskController` | 同名 | simplified | 第 08 站：`POST /api/harness/tasks/submit` + `GET /api/harness/tasks/pending`（待审批列表放这里，因 `/api/harness/approvals/pending` 已是运行期审批） |
+| `trigger/http/TaskApprovalController` | `HarnessApprovalCommandController` | simplified | 第 08 站：`POST /api/harness/approvals/{sessionId}/approve` |
 | （其余待第 03 站起逐个登记） | | | |
 
 ## 9. app 模块
@@ -154,7 +167,9 @@
 | types POM 无 SCM/licenses/developers/发布插件注释 | 有 | 原作者的中央仓库发布管道，与架构无关 | 永久省略 |
 | app POM 无 sample-tools-plugin 依赖及 JAR 拷贝执行 | 有 | 同 plugins 模块，第 12 站内容 | 第 12 站补 |
 | `static/` 目录为空 | 有控制台页面 | 控制台是第 14 站实现内容 | 第 14 站自己写 |
-| 审批 REST 两个端点 | 提交期审批 + 运行期审批各一套 API/Controller/Service | 本站只有运行期审批（工具执行前挂起）；提交期审批要等第 08 站有任务对象才有意义 | 第 08/15 站按需补 |
+| 审批 REST 两个端点 | 提交期审批 + 运行期审批各一套 API/Controller/Service | 本站只有运行期审批（工具执行前挂起）；提交期审批要等第 08 站有任务对象才有意义 | 第 08 站已补：`/tasks/submit`、`/tasks/pending`、`/approvals/{sessionId}/approve` |
+| 提交期审批不按执行画像强制（ignored `harness.approval.required-profiles: [web]`） | 原版 web 画像一律待审批 | 与第 08 站验收「web + 无工具 = 直接 COMPLETED」矛盾；本站按「启用工具是否命中权限矩阵」判定 | 需要时可在 `TaskSubmissionService.needsApproval` 加一行画像判断 |
+| 任务生命周期事件不写 `harness_session_event_log` | 原版写 task/submitted 等事件 | 与 Agent 对话事件共享 `(session_id, seq)` 唯一键，要先解决 seq 归属 | 状态以 `harness_session.status` 为准，第 11 站做工作流时再统一 |
 
 ---
 
@@ -173,3 +188,5 @@
 | 06 | 审批阻塞点 | `gate.check()` 在派发线程上同步阻塞，工具执行才进超时线程池 | 原版在 `ToolCallExecutor.checkApproval` 里同步调用 gate，结构一致 | 审批等待不能算进工具超时，否则「等人 10 分钟」会被 120s 工具超时打断 |
 | 06 | Hook 方言 | 只支持 Java 函数注册 | 原版支持 Claude Code / DSH 两套 JSON 协议方言与命令行 Hook | 我们还没有外部脚本生态；等第 12 站插件 SPI 起来后，在 `HookHandler` 上包一层协议适配即可，接口不用改 |
 | 07 | 落库时机 | 轮末由 Collect 节点批量落增量（`persistedSeq` 记进度） | 原版 `PersistingSessionLog` 覆写 append 逐条同步落库 | 逐 chunk 同步落库等于每条 SSE 增量一次 insert；批量写代价小得多。代价是进程在轮中途崩溃会丢掉这一轮（事件未落库），需要时可在 step 边界加 flush |
+| 08 | 状态流转 | 单句 `UPDATE ... WHERE status = from` CAS + 小事务，模型调用在事务外 | 原版状态机完整但事务边界靠调用方约定 | 把「状态机约束 + 并发唯一推进 + 幂等基础」压进一条 SQL；`HarnessStatus.canTransitionTo` 只做可读规则与单测断言 |
+| 08 | 任务执行 | `AgentTaskExecutionPort` 复用完整 Agent 链路（agentId = sessionId） | 原版 `HarnessExecutionService` 直接调模型端口，不走 ReAct | 复用 ReAct/工具/落库，任务对话可直接用第 07 站控制台查询 |

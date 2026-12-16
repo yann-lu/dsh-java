@@ -1,5 +1,6 @@
 package cn.xiaofuge.deepseek.harness.cases.config;
 
+import cn.xiaofuge.deepseek.harness.cases.agent.AgentUseCase;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentRunRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
@@ -92,5 +93,40 @@ public class AgentServiceConfig {
     @Bean
     public ConversationQueryService conversationQueryService(ISessionEventStore eventStore) {
         return new ConversationQueryService(eventStore);
+    }
+
+    // ── 第 08 站：任务生命周期 ─────────────────────────────────────
+
+    /** 任务执行端口：复用 Agent 链路跑任务的 prompt。 */
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.task.execution.adapter.port.ITaskExecutionPort taskExecutionPort(
+            AgentUseCase agentUseCase,
+            @Value("${harness.agent.default-cwd:${user.dir}}") String defaultCwd) {
+        return new cn.xiaofuge.deepseek.harness.cases.task.AgentTaskExecutionPort(agentUseCase, defaultCwd);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.task.service.HarnessExecutionService harnessExecutionService(
+            cn.xiaofuge.deepseek.harness.domain.task.adapter.repository.ITaskRepository taskRepository,
+            cn.xiaofuge.deepseek.harness.domain.task.execution.adapter.port.ITaskExecutionPort executionPort) {
+        return new cn.xiaofuge.deepseek.harness.domain.task.service.HarnessExecutionService(
+                taskRepository, executionPort);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.task.service.TaskSubmissionService taskSubmissionService(
+            cn.xiaofuge.deepseek.harness.domain.task.adapter.repository.ITaskRepository taskRepository,
+            PermissionMatrix permissionMatrix,
+            cn.xiaofuge.deepseek.harness.domain.task.service.HarnessExecutionService executionService) {
+        return new cn.xiaofuge.deepseek.harness.domain.task.service.TaskSubmissionService(
+                taskRepository, permissionMatrix, executionService);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.task.service.TaskApprovalService taskApprovalService(
+            cn.xiaofuge.deepseek.harness.domain.task.adapter.repository.ITaskRepository taskRepository,
+            cn.xiaofuge.deepseek.harness.domain.task.service.HarnessExecutionService executionService) {
+        return new cn.xiaofuge.deepseek.harness.domain.task.service.TaskApprovalService(
+                taskRepository, executionService);
     }
 }
