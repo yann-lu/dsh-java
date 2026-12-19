@@ -2,6 +2,7 @@ package cn.xiaofuge.deepseek.harness.app;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.env.Environment;
@@ -22,9 +23,18 @@ public class StartupInfoRunner implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(StartupInfoRunner.class);
 
     private final Environment environment;
+    private final String defaultProvider;
+    private final String defaultModel;
+    private final cn.xiaofuge.deepseek.harness.domain.plugin.IPluginRegistryService pluginRegistryService;
 
-    public StartupInfoRunner(Environment environment) {
+    public StartupInfoRunner(Environment environment,
+                             @Value("${harness.llm.deepseek.default-provider:deepseek}") String defaultProvider,
+                             @Value("${harness.llm.deepseek.default-model:}") String defaultModel,
+                             cn.xiaofuge.deepseek.harness.domain.plugin.IPluginRegistryService pluginRegistryService) {
         this.environment = environment;
+        this.defaultProvider = defaultProvider;
+        this.defaultModel = defaultModel;
+        this.pluginRegistryService = pluginRegistryService;
     }
 
     @Override
@@ -33,7 +43,9 @@ public class StartupInfoRunner implements ApplicationRunner {
         String[] profiles = environment.getActiveProfiles();
         String profile = profiles.length == 0 ? "default" : String.join(",", profiles);
         String dataSourceUrl = maskCredentials(environment.getProperty("spring.datasource.url", ""));
-        log.info("Harness 启动完成：port={}，profile={}，dataSourceUrl={}", port, profile, dataSourceUrl);
+        int pluginCount = pluginRegistryService == null ? 0 : pluginRegistryService.list().size();
+        log.info("Harness 启动完成：port={}，profile={}，model={}/{}，plugins={}，dataSourceUrl={}",
+                port, profile, defaultProvider, defaultModel, pluginCount, dataSourceUrl);
     }
 
     /**

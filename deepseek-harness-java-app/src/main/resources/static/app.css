@@ -184,6 +184,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .model-disabled-badge { background: #eef0f3; color: var(--muted); }
 .model-id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .terminal-output { min-height: 50px; max-height: 220px; overflow: auto; display: block; }
+.markdown pre { background: #f6f8fa; border: 1px solid var(--border); border-radius: 6px; padding: 8px; overflow: auto; }
+.markdown code { font-family: var(--mono); font-size: 12px; }
+.markdown p { margin: 4px 0; }
+.markdown ul, .markdown ol { margin: 4px 0 4px 20px; padding: 0; }
 
 /* ── 会话面板 ── */
 .session-item { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; }

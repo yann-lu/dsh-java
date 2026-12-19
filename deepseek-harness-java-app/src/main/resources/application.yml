@@ -50,3 +50,12 @@ management:
   health:
     db:
       enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: deepseek-harness-java-zero
+    version: 0.1.0
+    description: DeepSeek Harness Java 从 0 重建练习仓库

@@ -225,3 +225,49 @@
 | 08 | 任务执行 | `AgentTaskExecutionPort` 复用完整 Agent 链路（agentId = sessionId） | 原版 `HarnessExecutionService` 直接调模型端口，不走 ReAct | 复用 ReAct/工具/落库，任务对话可直接用第 07 站控制台查询 |
 | 10 | 渠道切换 | 解析在 `AgentModelSettingResolver`（规则 + 现状查询），模板拼装留在 `LlmRequestTemplateProvider`，运行时由 `ProtocolRoutingAdapter` 读请求里的 protocol 选适配器 | 原版在 AgentResolveNode 里构建 AgentOptions，再经 adapter 层协议路由 | 把「选哪个渠道」与「渠道怎么连」拆开：渠道选择零 Spring、可单测；协议选择留在基础设施并靠 fallbackFactory 承接任意新 provider，新增渠道不需要改配置类 |
 | 11 | 后台任务取消与进程清理 | `JobRegistryService.cancel` 先写 KILLED 终态并 `Future.cancel(true)`，由 `JobRecord.complete` 的幂等守卫防止工作线程覆盖终态；`LocalShellRunner` 中断时强杀进程树 | 原版 cancel 仅写记录（进程可能仍在跑） | 取消要真正落到进程：只改状态不杀进程，会留下孤儿进程和占满的输出缓冲 |
+
+---
+
+## 12. 第 12–15 站登记（补充）
+
+### domain 模块
+
+| 本仓库 | 原项目 | 状态 | 备注 |
+| --- | --- | --- | --- |
+| `domain/goal/*` + `infrastructure/adapter/repository/GoalRepository` + `GoalStateMapper` | 同名 | simplified | 第 12 站：目标状态机（CREATE/UPDATE/PAUSE/RESUME/COMPLETE/BLOCK/CLEAR）与 `harness_goal_state` 持久化；GoalTools 三件套注册进会话工具目录 |
+| `domain/plan/*` + SessionEvent `PlanModeChange` | 同名 | simplified | 第 12 站：`PlanModeState` sealed + `PlanModeService`（事件折叠）+ `ExitPlanModeTool`；计划模式提示词由 `AgentDispatchNode` 注入 |
+| `domain/todo/*` + SessionEvent `TodoWrite` / `TodoWritePayload` | 同名 | simplified | 第 12 站：完整列表覆盖写入，重复/in_progress 校验，事件投影见 `TodoQueryController` |
+| `domain/workflow/*` + `infrastructure/adapter/workflow/LocalWorkflowEnginePort` | 同名 | simplified | 第 12 站：本地实现把 script/prompt 交给单 Agent 的 `ReactLoopAgent` 执行，只推终态 SSE 事件；原版是 Node 脚本 DAG 编排 |
+| `domain/schedule/*` + `InMemoryScheduleRepository` + `ScheduleTools` | 同名 | simplified | 第 12 站：内存仓储、无驱动方（`drive()` 需手动调用），重启即丢——课程要求的已知边界 |
+| `domain/plugin/*` + `IPluginRuntimePort` | 同名 | simplified | 第 13 站：插件安装态与生命周期服务；插件安装记录为内存 Map（原版落 `harness_plugin_installation` 等表） |
+| `domain/tool/mcp/*` + `domain/skill/*` + `domain/tool/subagent/*` | 同名 | simplified | 第 14 站：`IMcpClient`/`McpServerConfig`/`McpToolAdapter`/`McpBootstrap`；技能发现端口与 `SkillTool`；`SubagentRegistry`/进程内 Spawn/Fork/外部 CLI provider/`SubagentTool` |
+| `domain/tool/service/AgentToolCatalog` / `SessionToolServices` | 同名 | simplified | 第 11–14 站：按会话装配终端/Job/Goal/Plan/Todo/Schedule/Skill 工具，共享注册表挂插件/MCP/Subagent/扩展工具 |
+| `domain/agent/service/AgentRunRegistry.cancel` | 同名 | simplified | 第 15 站：取消会中断执行线程并回收该会话终端与后台 Job |
+
+### infrastructure / trigger / app 模块
+
+| 本仓库 | 原项目 | 状态 | 备注 |
+| --- | --- | --- | --- |
+| `infrastructure/adapter/plugin/java/*` | 同名 | simplified | 第 13 站：`JavaPluginLoader`（URLClassLoader + plugin.yaml + ServiceLoader 回退）、`SpringPluginContext`（注册/逆序回收）、`InMemoryPluginConfigStore`（原版有 DatabasePluginConfigStore）、`InProcessPluginEventBus`、`JavaPluginRuntimeManager`、`PluginHotReloader` |
+| `infrastructure/adapter/plugin/JsonRpcPluginToolBridge` + `NodeBridgeRuntimeManager` + `CompositePluginRuntimePort` | 同名 | simplified | 第 14 站：Node sidecar 换行 JSON-RPC 2.0（initialize/tools/list/tools/call），入口限定插件目录内 .js/.mjs/.cjs；运行时按 JAVA_NATIVE / DSH_NODE_BRIDGE 路由 |
+| `infrastructure/adapter/mcp/StdioMcpClient` + `HttpMcpClient` + `McpRuntime` | 同名 | simplified | 第 14 站：stdio 换行 JSON-RPC 完整流程；HTTP 客户端用 POST JSON-RPC（兼容 JSON/SSE 响应体），未做长连接 SSE 会话恢复 |
+| `infrastructure/adapter/skill/FilesystemSkillProviderPort` | 同名 | simplified | 第 14 站：扫描 `<root>/<name>/SKILL.md` 与 `<name>.md`，支持 front matter 的 name/description；相对 root 先按 cwd 再按进程目录解析 |
+| `infrastructure/adapter/extension/ExtensionManagementService` + `ExtensionAgentToolRegistrar` | `ExtensionManagementService` + 原版工具注册器 | simplified | 第 14 站：MCP 配置/启停、技能安装/删除、inventory、`extension_*` 六个工具；配置文件 `~/.dsh/extensions.json`（可用 `harness.extensions.file` 覆盖）；原版工具注册器在 domain，这里放在 infra 适配层 |
+| `trigger/http/HarnessPluginController` / `HarnessExtensionController` / `Goal*Controller` / `PlanModeController` / `TodoQueryController` / `WorkflowController` / `ScheduleController` | 各同名或合并控制器 | simplified | 第 12–14 站：对应 REST 接口；砍掉 API 门面层 |
+| `trigger/filter/ApiKeyAuthInterceptor` + `WebMvcConfig` | 同名 | same | 第 15 站：只拦 `/api/**`，`X-API-Key` 或 `Authorization: Bearer`；`harness.auth.api-keys` 为空放行；静态资源与 `/actuator` 放行 |
+| `trigger/http/EffectiveConfigController` + `AgentCancelController` | 原版无同名 | deviation | 第 15 站：脱敏生效配置查询、停止按钮取消接口 |
+| `app/.../application-standalone.yml` + `Dockerfile` + `docker-compose.yml` + `scripts/package-local.sh` | 同名/类似 | simplified | 第 15 站：H2 standalone profile（schema.sql 兼容）、MySQL compose、本地 zip 分发包 |
+| `app/.../static/vendor/{marked,purify,highlight}.min.js` + `app.js` | 同名本地化资源 | simplified | 第 15 站：Markdown 渲染 `marked.parse → DOMPurify.sanitize → hljs`，本地文件无 CDN；停止按钮、SSE 45s 空闲看门狗与取消接口 |
+| `app/.../StartupInfoRunner` | 同名 | simplified | 第 15 站：启动日志追加模型（provider/model）与插件数量，数据源凭据脱敏 |
+| `docs/production-notes.md` | 原版运维文档 | deviation | 第 15 站：认证/部署/可观测性/单实例内存边界说明 |
+
+### 第 12–15 站关键偏差
+
+| 本仓库 | 原项目 | 为什么 | 计划 |
+| --- | --- | --- | --- |
+| Goal/Todo/PlanSchedule 相关 API 合并为少量控制器；Plan 模式入口用 `/api/harness/plan/*` 而非请求参数 | 原版事件/请求字段更完整 | 课程要求通过 API/控制台验收；避免改动已稳定的 `AgentMessageRequestDTO` 字段 | 保留 |
+| Workflow 本地实现基于提示词单 Agent，只推终态 SSE 事件 | 原版基于 Node 脚本与多阶段 DAG | 课程常见坑已说明「目前只推终态事件」；先保证启动/流式/取消接口与运行句柄 | 保留 |
+| 插件安装记录与扩展 MCP 配置为内存/文件存储 | 原版插件三张表 + 数据库配置 | 单机练习阶段优先跑通生命周期与运行时隔离；配置用 `~/.dsh/extensions.json` 持久化 MCP | 多实例前需换持久化 |
+| Subagent 外部 CLI provider 仅做命令存在性检查 + 进程执行/超时/截断 | 原版 ACP/Codex 有协议握手 | 课程最小实现允许先用进程内 Spawn，外部 CLI 作为可选能力 | 需要时补协议适配 |
+| 控制台 Markdown 用本地 vendor 文件，未引入构建链 | 原版有完整前端工程与本地化库 | 单页原生 JS 仍保持无构建链，仅新增三个本地脚本与 CSS | 保留 |
+| 停止按钮 = 前端 abort + 取消接口 + 中断执行线程 | 原版有更完整的协同取消令牌 | 当前循环同步执行，线程中断可打断模型等待；工具内部不支持协作取消的会跑完 | 后续可加取消令牌 |

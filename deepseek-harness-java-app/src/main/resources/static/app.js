@@ -30,6 +30,8 @@ const state = {
   schedules: [],
   plugins: [],
   extensions: null,
+  abortController: null,
+  lastStreamAt: 0,
 };
 
 // ── 通用小工具 ───────────────────────────────────────────────
@@ -106,10 +108,37 @@ function appendUser(text) {
 function startTurn() {
   clearPlaceholder();
   const root = el('div', 'assistant-turn');
-  const turn = { root, textEl: null, reasoningEl: null, cards: new Map() };
+  const turn = { root, textEl: null, reasoningEl: null, cards: new Map(), rawText: '' };
   $('messages').appendChild(root);
   scrollMessages();
   return turn;
+}
+
+function renderMarkdownSafe(text) {
+  if (!text || !window.marked || !window.DOMPurify) return null;
+  try {
+    const rawHtml = window.marked.parse(text, { gfm: true, breaks: true });
+    return window.DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } });
+  } catch (e) {
+    return null;
+  }
+}
+
+function highlightCode(root) {
+  if (!root || !window.hljs) return;
+  root.querySelectorAll('pre code').forEach((block) => {
+    try { window.hljs.highlightElement(block); } catch (e) { /* ignore */ }
+  });
+}
+
+function renderTurnMarkdown(turn) {
+  if (!turn || !turn.rawText || !turn.textEl) return;
+  const bubble = turn.textEl.parentElement;
+  const safe = renderMarkdownSafe(turn.rawText);
+  if (safe === null) return;
+  bubble.classList.add('markdown');
+  bubble.innerHTML = safe;
+  highlightCode(bubble);
 }
 
 function appendNote(turn, level, text) {
@@ -209,7 +238,8 @@ function handleSseEvent(event, data, turn) {
       setChatStatus('已连接 · agentId=' + (data.agentId || ''));
       break;
     case 'chunk':
-      ensureText(turn).textContent += (data.content || '');
+      turn.rawText = (turn.rawText || '') + (data.content || '');
+      ensureText(turn).textContent = turn.rawText;
       scrollMessages();
       break;
     case 'reasoning':
@@ -225,6 +255,7 @@ function handleSseEvent(event, data, turn) {
       setChatStatus('生成结束');
       break;
     case 'done':
+      renderTurnMarkdown(turn);
       setChatStatus('完成 · sessionId=' + (data.sessionId || '?') + ' · 消息 ' + (data.messageCount != null ? data.messageCount : '?') + ' 条');
       if (data.error) appendNote(turn, 'error', data.error);
       refreshSessions();
@@ -263,7 +294,10 @@ async function sendMessage(ev) {
   if (mode) payload.approvalMode = mode;
 
   state.streaming = true;
+  state.lastStreamAt = Date.now();
+  state.abortController = new AbortController();
   $('sendBtn').disabled = true;
+  $('stopBtn').disabled = false;
   $('message').value = '';
   appendUser(message);
   const turn = startTurn();
@@ -274,6 +308,7 @@ async function sendMessage(ev) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify(payload),
+      signal: state.abortController.signal,
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -287,6 +322,7 @@ async function sendMessage(ev) {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      state.lastStreamAt = Date.now();
       buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       let sep;
       while ((sep = buffer.indexOf('\n\n')) >= 0) {
@@ -298,11 +334,32 @@ async function sendMessage(ev) {
     buffer += decoder.decode();
     if (buffer.trim()) handleRawBlock(buffer, turn);
   } catch (err) {
-    setChatStatus('请求失败：' + err.message);
-    appendNote(turn, 'error', err.message);
+    if (err && err.name === 'AbortError') {
+      setChatStatus('已停止');
+      appendNote(turn, 'info', '已请求停止本轮；可在「会话」面板回放已产生的部分。');
+    } else {
+      setChatStatus('请求失败：' + err.message);
+      appendNote(turn, 'error', err.message);
+    }
   } finally {
     state.streaming = false;
+    state.abortController = null;
     $('sendBtn').disabled = false;
+    $('stopBtn').disabled = true;
+  }
+}
+
+async function stopStream() {
+  if (!state.streaming) return;
+  const agentId = $('agentId').value.trim() || 'console-1';
+  setChatStatus('正在停止…');
+  try {
+    await postJson('/api/agent/' + encodeURIComponent(agentId) + '/cancel', {});
+  } catch (err) {
+    // 即使取消接口失败，也继续中断前端读取
+  }
+  if (state.abortController) {
+    state.abortController.abort();
   }
 }
 
@@ -556,7 +613,19 @@ function renderSessionDetail(sessionId, messages, events) {
       const calls = msg.toolCalls.map((c) => c.toolName + ' ' + (c.arguments || '')).join(' ; ');
       text = (text ? text + '\n' : '') + '[调用] ' + calls;
     }
-    block.appendChild(el('div', '', text));
+    if (msg.role === 'assistant' && !msg.toolName) {
+      const safe = renderMarkdownSafe(text);
+      if (safe !== null) {
+        const md = el('div', 'markdown');
+        md.innerHTML = safe;
+        highlightCode(md);
+        block.appendChild(md);
+      } else {
+        block.appendChild(el('div', '', text));
+      }
+    } else {
+      block.appendChild(el('div', '', text));
+    }
     if (msg.role === 'tool' && msg.durationMs != null) {
       block.appendChild(el('div', 'role-tag', '耗时 ' + msg.durationMs + ' ms'));
     }
@@ -1424,7 +1493,15 @@ document.addEventListener('DOMContentLoaded', () => {
   $('pluginInstallForm').addEventListener('submit', installPlugin);
   $('refreshExtensionsBtn').addEventListener('click', refreshExtensions);
   $('mcpForm').addEventListener('submit', connectMcp);
+  $('stopBtn').addEventListener('click', stopStream);
   $('taskForm').addEventListener('submit', submitTask);
+
+  setInterval(() => {
+    if (state.streaming && Date.now() - state.lastStreamAt > 45000) {
+      appendNote(null, 'info', 'SSE 空闲超过 45s，前端看门狗已停止等待；可到会话面板对账。');
+      stopStream().catch(() => {});
+    }
+  }, 5000);
 
   refreshApprovals();
   refreshSessions();

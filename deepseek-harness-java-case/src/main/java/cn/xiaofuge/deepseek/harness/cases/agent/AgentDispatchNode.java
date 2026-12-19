@@ -113,6 +113,7 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
         if (!agent.tryEnterRunning()) {
             throw new IllegalStateException("Agent " + agent.agentId() + " 状态不是 IDLE，拒绝并发执行");
         }
+        agent.bindRunnerThread(Thread.currentThread());
 
         SessionLog session = agent.sessionLog();
         try {

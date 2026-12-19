@@ -67,7 +67,7 @@ import cn.xiaofuge.deepseek.harness.infrastructure.dao.SessionHeaderMapper;
  * @author luyan
  */
 @Configuration
-@EnableConfigurationProperties({ApprovalSettings.class, SandboxSettings.class})
+@EnableConfigurationProperties({ApprovalSettings.class, SandboxSettings.class, AuthSettings.class})
 public class HarnessApplicationConfig {
 
     /**

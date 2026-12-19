@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DSH 控制台 · 测试台</title>
+  <link rel="stylesheet" href="/vendor/github.min.css">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -32,7 +33,10 @@
       <textarea id="message" rows="2" placeholder="输入消息，Enter 发送（Shift+Enter 换行）"></textarea>
       <div class="composer-actions">
         <span class="chat-status" id="chatStatus">就绪</span>
-        <button type="submit" id="sendBtn">发送</button>
+        <span>
+          <button type="button" id="stopBtn" class="ghost" disabled>停止</button>
+          <button type="submit" id="sendBtn">发送</button>
+        </span>
       </div>
     </form>
   </section>
@@ -341,6 +345,9 @@
   </aside>
 </main>
 
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
+<script src="/vendor/highlight.min.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

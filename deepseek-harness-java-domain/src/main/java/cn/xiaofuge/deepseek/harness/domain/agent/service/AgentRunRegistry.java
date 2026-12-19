@@ -170,7 +170,7 @@ public class AgentRunRegistry {
         if (run == null) {
             return false;
         }
-        run.backToIdle();
+        run.requestCancel();
         cleanupSessionResources(run.sessionId());
         return true;
     }

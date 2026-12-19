@@ -51,6 +51,7 @@ public class AgentRun {
     private ToolCallExecutor executor;
     private String approvalMode;
     private Phase phase = Phase.IDLE;
+    private volatile Thread runnerThread;
 
     /**
      * 本会话的审批门禁（第 06 站）。
@@ -131,6 +132,22 @@ public class AgentRun {
 
     public synchronized void backToIdle() {
         phase = Phase.IDLE;
+        runnerThread = null;
+    }
+
+    /** 绑定当前执行线程，便于取消时中断。 */
+    public void bindRunnerThread(Thread thread) {
+        this.runnerThread = thread;
+    }
+
+    /** 请求停止本轮：中断执行线程（若存在），并把状态放回 IDLE。 */
+    public synchronized void requestCancel() {
+        Thread thread = runnerThread;
+        phase = Phase.IDLE;
+        runnerThread = null;
+        if (thread != null) {
+            thread.interrupt();
+        }
     }
 
     /**
