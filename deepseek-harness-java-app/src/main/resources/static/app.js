@@ -28,6 +28,8 @@ const state = {
   terminals: [],
   jobs: [],
   schedules: [],
+  plugins: [],
+  extensions: null,
 };
 
 // ── 通用小工具 ───────────────────────────────────────────────
@@ -318,6 +320,7 @@ function switchTab(tab) {
   if (tab === 'workspaces') refreshWorkspaces();
   if (tab === 'terminal') { refreshTerminals(); refreshJobs(); }
   if (tab === 'planning') refreshSchedules();
+  if (tab === 'plugins') { refreshPlugins(); refreshExtensions(); }
 }
 
 function switchSubTab(sub) {
@@ -1207,6 +1210,138 @@ async function deleteSchedule(id) {
   }
 }
 
+// ── 插件面板（第 13 站） ─────────────────────────────────────
+
+function renderPlugins() {
+  const list = $('pluginList');
+  list.textContent = '';
+  if (!state.plugins.length) {
+    list.appendChild(el('div', 'empty', '还没有安装插件'));
+    return;
+  }
+  for (const item of state.plugins) {
+    const card = el('div', 'card' + (item.status === 'ACTIVE' ? ' pending' : ''));
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', item.displayName || item.pluginId));
+    title.appendChild(el('span', 'model-id', item.pluginId));
+    title.appendChild(el('span', 'status-pill', item.status));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta',
+      'runtime: ' + item.runtimeType + ' · version: ' + item.pluginVersion
+      + ' · source: ' + item.sourcePath));
+    card.appendChild(el('div', 'card-meta',
+      'tools: ' + ((item.tools && item.tools.length) ? item.tools.join(', ') : '(无)')));
+    const actions = el('div', 'card-actions');
+    const addBtn = (label, cls, action) => {
+      const btn = el('button', cls, label);
+      btn.addEventListener('click', () => pluginAction(item.pluginId, action));
+      actions.appendChild(btn);
+    };
+    if (item.status === 'REGISTERED' || item.status === 'DISABLED') addBtn('激活', 'btn-allow', 'activate');
+    if (item.status === 'ACTIVE') {
+      addBtn('运行', 'btn-allow', 'run');
+      addBtn('热重载', 'btn-cancel', 'reload');
+      addBtn('停用', 'btn-cancel', 'disable');
+    }
+    if (item.status !== 'ACTIVE') addBtn('启用', 'btn-cancel', 'enable');
+    addBtn('卸载', 'btn-deny', 'uninstall');
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function refreshPlugins() {
+  try {
+    const list = await getJson('/api/harness/plugins/inventory');
+    state.plugins = list || [];
+    renderPlugins();
+  } catch (err) {
+    setHint('pluginHint', '加载插件失败：' + err.message, 'error');
+  }
+}
+
+async function installPlugin(ev) {
+  ev.preventDefault();
+  const payload = {
+    pluginId: $('pluginId').value.trim(),
+    displayName: $('pluginDisplayName').value.trim() || undefined,
+    pluginVersion: $('pluginVersion').value.trim() || undefined,
+    runtimeType: $('pluginRuntimeType').value,
+    sourcePath: $('pluginSourcePath').value.trim(),
+    entrypoint: $('pluginEntrypoint').value.trim() || undefined,
+  };
+  $('pluginInstallBtn').disabled = true;
+  try {
+    const saved = await postJson('/api/harness/plugins/install', payload);
+    setHint('pluginHint', '已安装插件 ' + saved.pluginId + '（状态 ' + saved.status + '）', 'ok');
+    await refreshPlugins();
+  } catch (err) {
+    setHint('pluginHint', '安装失败：' + err.message, 'error');
+  } finally {
+    $('pluginInstallBtn').disabled = false;
+  }
+}
+
+async function pluginAction(pluginId, action) {
+  try {
+    if (action === 'activate' || action === 'run' || action === 'enable') {
+      // enable 走 /enable，其余走 /activate 或 /run
+      const url = action === 'run' ? '/api/harness/plugins/run'
+        : (action === 'enable' ? '/api/harness/plugins/' + encodeURIComponent(pluginId) + '/enable'
+          : '/api/harness/plugins/activate');
+      const body = action === 'run' || action === 'activate' ? { pluginId } : undefined;
+      const data = await postJson(url, body);
+      setHint('pluginHint', pluginId + ' → ' + data.status + '：' + (data.message || ''), 'ok');
+    } else {
+      const data = await postJson('/api/harness/plugins/' + encodeURIComponent(pluginId) + '/' + action);
+      setHint('pluginHint', pluginId + ' → ' + data.status + '：' + (data.message || ''), 'ok');
+    }
+    await refreshPlugins();
+  } catch (err) {
+    setHint('pluginHint', pluginId + ' ' + action + ' 失败：' + err.message, 'error');
+  }
+}
+
+// ── 扩展管理（第 14 站：MCP / Skills / Node）──────────────────
+
+function renderExtensions() {
+  const list = $('extensionList');
+  list.textContent = '';
+  const data = state.extensions;
+  if (!data) {
+    list.appendChild(el('div', 'empty', '尚未加载扩展清单'));
+    return;
+  }
+  const section = (title, items, renderItem) => {
+    const card = el('div', 'card');
+    const head = el('div', 'card-title');
+    head.appendChild(el('span', '', title + ' (' + items.length + ')'));
+    card.appendChild(head);
+    if (!items.length) {
+      card.appendChild(el('div', 'card-meta', '暂无'));
+    }
+    for (const item of items) card.appendChild(renderItem(item));
+    list.appendChild(card);
+  };
+  section('MCP Servers', data.mcpServers || [], (s) => el('div', 'card-meta',
+    (s.name || '?') + ' · ' + (s.transport || '?') + ' · tools=' + ((s.tools || []).join(', ') || '-')));
+  section('Skills', data.skills || [], (s) => el('div', 'card-meta',
+    (s.name || '?') + ' · ' + (s.description || '') + ' · ' + (s.path || '')));
+  section('Subagents', data.subagents || [], (s) => el('div', 'card-meta',
+    (s.name || '?') + ' · ' + (s.provider || '?') + ' · enabled=' + (s.enabled ?? true)));
+  section('Nodes', data.nodePlugins || [], (s) => el('div', 'card-meta',
+    (s.pluginId || '?') + ' · ' + (s.status || '?')));
+}
+
+async function refreshExtensions() {
+  try {
+    state.extensions = await getJson('/api/harness/extensions/inventory');
+    renderExtensions();
+  } catch (err) {
+    setHint('extensionHint', '加载扩展清单失败：' + err.message, 'error');
+  }
+}
+
 // ── 初始化 ───────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1245,6 +1380,9 @@ document.addEventListener('DOMContentLoaded', () => {
   $('workflowForm').addEventListener('submit', runWorkflow);
   $('refreshSchedulesBtn').addEventListener('click', refreshSchedules);
   $('scheduleForm').addEventListener('submit', createSchedule);
+  $('refreshPluginsBtn').addEventListener('click', refreshPlugins);
+  $('pluginInstallForm').addEventListener('submit', installPlugin);
+  $('refreshExtensionsBtn').addEventListener('click', refreshExtensions);
   $('taskForm').addEventListener('submit', submitTask);
 
   refreshApprovals();

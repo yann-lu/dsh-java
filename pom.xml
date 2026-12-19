@@ -14,8 +14,9 @@
     <name>deepseek-harness-java-zero</name>
     <description>From-scratch rebuild practice of deepseek-harness-java. Skeleton only: signatures are copied, implementations are written from zero.</description>
 
-    <!-- plugins/ 下两个模块（sample-tools-plugin、plugin-archetype）属于第 12 站内容，届时再加 -->
+    <!-- plugins/sample-tools-plugin 属于第 13 站（Java 插件 SPI）内容 -->
     <modules>
+        <module>plugins/sample-tools-plugin</module>
         <module>deepseek-harness-java-app</module>
         <module>deepseek-harness-java-trigger</module>
         <module>deepseek-harness-java-api</module>

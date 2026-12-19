@@ -19,7 +19,15 @@ import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
 import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
 import cn.xiaofuge.deepseek.harness.domain.jobs.adapter.repository.IJobRegistryRepository;
 import cn.xiaofuge.deepseek.harness.domain.jobs.service.JobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.plugin.registry.adapter.port.IPluginRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.schedule.adapter.repository.IScheduleRepository;
+import cn.xiaofuge.deepseek.harness.domain.spi.PluginConfigStore;
+import cn.xiaofuge.deepseek.harness.domain.spi.PluginEventBus;
+import cn.xiaofuge.deepseek.harness.domain.tool.adapter.InMemoryToolRegistry;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.InMemoryPluginConfigStore;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.InProcessPluginEventBus;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.JavaPluginRuntimeManager;
 import cn.xiaofuge.deepseek.harness.domain.workflow.adapter.port.IWorkflowEnginePort;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.schedule.InMemoryScheduleRepository;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.workflow.LocalWorkflowEnginePort;
@@ -188,6 +196,28 @@ public class HarnessApplicationConfig {
     public IWorkflowEnginePort workflowEnginePort(ILlmRuntimePort llmRuntimePort,
                                                   AgentModelSettingResolver modelSettingResolver) {
         return new LocalWorkflowEnginePort(llmRuntimePort, modelSettingResolver);
+    }
+
+    // ── 第 13 站：Java 插件运行时 ──────────────────────────────────
+
+    @Bean
+    public PluginConfigStore pluginConfigStore() {
+        return new InMemoryPluginConfigStore();
+    }
+
+    @Bean
+    public PluginEventBus pluginEventBus() {
+        return new InProcessPluginEventBus();
+    }
+
+    @Bean
+    public IPluginRuntimePort pluginRuntimePort(InMemoryToolRegistry pluginToolRegistry,
+                                                HookService hookService,
+                                                SystemPromptAssembler promptAssembler,
+                                                PluginConfigStore pluginConfigStore,
+                                                PluginEventBus pluginEventBus) {
+        return new JavaPluginRuntimeManager(pluginToolRegistry, hookService, promptAssembler,
+                pluginConfigStore, pluginEventBus);
     }
 
 }

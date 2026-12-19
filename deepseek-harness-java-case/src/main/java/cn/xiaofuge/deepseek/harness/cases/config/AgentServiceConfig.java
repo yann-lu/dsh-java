@@ -53,9 +53,21 @@ public class AgentServiceConfig {
                                             RuntimeApprovalBroker approvalBroker,
                                             HookService hookService,
                                             SessionToolServices sessionToolServices,
+                                            cn.xiaofuge.deepseek.harness.domain.tool.adapter.InMemoryToolRegistry pluginToolRegistry,
                                             @Value("${harness.sandbox.default-mode:WORKSPACE_WRITE}") String sandboxMode) {
-        return new AgentRunRegistry(null, permissionMatrix, approvalBroker, hookService,
+        return new AgentRunRegistry(pluginToolRegistry, permissionMatrix, approvalBroker, hookService,
                 SandboxMode.from(sandboxMode), sessionToolServices);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.tool.adapter.InMemoryToolRegistry pluginToolRegistry() {
+        return new cn.xiaofuge.deepseek.harness.domain.tool.adapter.InMemoryToolRegistry();
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.plugin.registry.service.PluginRegistryService pluginRegistryService(
+            cn.xiaofuge.deepseek.harness.domain.plugin.registry.adapter.port.IPluginRuntimePort runtimePort) {
+        return new cn.xiaofuge.deepseek.harness.domain.plugin.registry.service.PluginRegistryService(runtimePort);
     }
 
     @Bean

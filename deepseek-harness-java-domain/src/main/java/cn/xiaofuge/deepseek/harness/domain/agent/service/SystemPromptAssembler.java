@@ -71,9 +71,11 @@ public class SystemPromptAssembler {
 
     private final List<PromptSection.Named> sections = new ArrayList<>();
 
-    /** 注册一个附加段落；按注册顺序渲染在意图指令之后。 */
-    public void registerSection(String name, PromptSection section) {
-        sections.add(new PromptSection.Named(name, section));
+    /** 注册一个附加段落；按注册顺序渲染在意图指令之后。返回可撤销句柄（供插件卸载时移除）。 */
+    public AutoCloseable registerSection(String name, PromptSection section) {
+        PromptSection.Named named = new PromptSection.Named(name, section);
+        sections.add(named);
+        return () -> sections.remove(named);
     }
 
     /**

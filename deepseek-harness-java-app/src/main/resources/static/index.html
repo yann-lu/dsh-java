@@ -46,6 +46,7 @@
       <button class="tab" data-tab="workspaces">工作区</button>
       <button class="tab" data-tab="terminal">终端</button>
       <button class="tab" data-tab="planning">规划</button>
+      <button class="tab" data-tab="plugins">插件</button>
       <button class="tab" data-tab="sessions">会话</button>
     </nav>
 
@@ -267,6 +268,45 @@
           <div class="card-actions"><button type="submit" id="scheduleCreateBtn">创建提醒</button></div>
           <div class="hint" id="scheduleHint"></div>
         </form>
+      </div>
+    </div>
+
+    <!-- 插件面板（第 13/14 站） -->
+    <div class="panel" id="panel-plugins">
+      <div class="sub-tabs">
+        <span class="hint inline">GET /api/harness/plugins/inventory</span>
+        <button class="ghost" id="refreshPluginsBtn">刷新</button>
+      </div>
+      <div id="pluginList" class="list"></div>
+      <div class="model-form-wrap">
+        <div class="card-title">安装插件</div>
+        <form id="pluginInstallForm" class="form">
+          <div class="form-row">
+            <label>pluginId <input id="pluginId" placeholder="如 sample-tools"></label>
+            <label>displayName <input id="pluginDisplayName" placeholder="展示名"></label>
+          </div>
+          <div class="form-row">
+            <label>pluginVersion <input id="pluginVersion" value="1.0.0"></label>
+            <label>runtimeType
+              <select id="pluginRuntimeType">
+                <option value="JAVA_NATIVE">JAVA_NATIVE</option>
+                <option value="DSH_NODE_BRIDGE">DSH_NODE_BRIDGE</option>
+              </select>
+            </label>
+          </div>
+          <label>sourcePath（JAR 或插件目录绝对路径）<input id="pluginSourcePath" placeholder="/abs/path/sample-tools-plugin-0.1.0.jar"></label>
+          <label>entrypoint（Java 可留空；Node 填 index.js）<input id="pluginEntrypoint" placeholder="可选"></label>
+          <div class="card-actions"><button type="submit" id="pluginInstallBtn">安装插件</button></div>
+          <div class="hint" id="pluginHint"></div>
+        </form>
+      </div>
+      <div class="model-form-wrap">
+        <div class="sub-tabs">
+          <span class="hint inline">扩展管理（第 14 站：MCP / Skills / Node）</span>
+          <button class="ghost" id="refreshExtensionsBtn">刷新</button>
+        </div>
+        <div id="extensionList" class="list"></div>
+        <div class="hint" id="extensionHint"></div>
       </div>
     </div>
 
