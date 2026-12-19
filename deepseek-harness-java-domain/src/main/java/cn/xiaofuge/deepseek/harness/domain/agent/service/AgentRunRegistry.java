@@ -103,7 +103,7 @@ public class AgentRunRegistry {
                             ITerminalPort terminalPort,
                             IJobRegistryService jobRegistryService) {
         this(sharedRegistry, permissionMatrix, approvalBroker, hookService, sandboxMode,
-                new SessionToolServices(terminalPort, jobRegistryService, null, null, null, null, null));
+                new SessionToolServices(terminalPort, jobRegistryService, null, null, null, null, null, null));
     }
 
     public AgentRunRegistry(ToolRegistry sharedRegistry,
@@ -265,7 +265,8 @@ public class AgentRunRegistry {
                 toolServices.goalCommandService(),
                 toolServices.todoWriteService(),
                 toolServices.planModeService(),
-                toolServices.scheduleService());
+                toolServices.scheduleService(),
+                toolServices.skillService());
         return toolCatalog.createRegistry(cwd, sharedRegistry, sandboxMode,
                 sessionId, sessionLog, effective);
     }

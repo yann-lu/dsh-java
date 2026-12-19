@@ -25,9 +25,20 @@ import cn.xiaofuge.deepseek.harness.domain.spi.PluginConfigStore;
 import cn.xiaofuge.deepseek.harness.domain.spi.PluginEventBus;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.InMemoryToolRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.AcpSubagentProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.ClaudeCodeSubagentProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.CodexSubagentProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.ForkInProcessProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.SpawnInProcessProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.SubagentRegistry;
+import cn.xiaofuge.deepseek.harness.domain.skill.ISkillService;
+import cn.xiaofuge.deepseek.harness.domain.skill.service.SkillService;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.skill.FilesystemSkillProviderPort;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.NodeBridgeRuntimeManager;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.CompositePluginRuntimePort;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.JavaPluginRuntimeManager;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.InMemoryPluginConfigStore;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.InProcessPluginEventBus;
-import cn.xiaofuge.deepseek.harness.infrastructure.adapter.plugin.java.JavaPluginRuntimeManager;
 import cn.xiaofuge.deepseek.harness.domain.workflow.adapter.port.IWorkflowEnginePort;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.schedule.InMemoryScheduleRepository;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.workflow.LocalWorkflowEnginePort;
@@ -211,13 +222,40 @@ public class HarnessApplicationConfig {
     }
 
     @Bean
-    public IPluginRuntimePort pluginRuntimePort(InMemoryToolRegistry pluginToolRegistry,
-                                                HookService hookService,
-                                                SystemPromptAssembler promptAssembler,
-                                                PluginConfigStore pluginConfigStore,
-                                                PluginEventBus pluginEventBus) {
+    public JavaPluginRuntimeManager javaPluginRuntimeManager(InMemoryToolRegistry pluginToolRegistry,
+                                                             HookService hookService,
+                                                             SystemPromptAssembler promptAssembler,
+                                                             PluginConfigStore pluginConfigStore,
+                                                             PluginEventBus pluginEventBus) {
         return new JavaPluginRuntimeManager(pluginToolRegistry, hookService, promptAssembler,
                 pluginConfigStore, pluginEventBus);
+    }
+
+    @Bean
+    public NodeBridgeRuntimeManager nodeBridgeRuntimeManager(InMemoryToolRegistry pluginToolRegistry,
+                                                             HookService hookService,
+                                                             SystemPromptAssembler promptAssembler,
+                                                             PluginConfigStore pluginConfigStore,
+                                                             PluginEventBus pluginEventBus) {
+        return new NodeBridgeRuntimeManager(pluginToolRegistry, hookService, promptAssembler,
+                pluginConfigStore, pluginEventBus);
+    }
+
+    @Bean
+    @org.springframework.context.annotation.Primary
+    public IPluginRuntimePort pluginRuntimePort(JavaPluginRuntimeManager javaPluginRuntimeManager,
+                                                NodeBridgeRuntimeManager nodeBridgeRuntimeManager) {
+        return new CompositePluginRuntimePort(javaPluginRuntimeManager, nodeBridgeRuntimeManager);
+    }
+
+    // ── 第 14 站：Skills 与 MCP 运行时 ─────────────────────────────
+
+    @Bean
+    public ISkillService skillService(
+            @Value("${harness.extensions.skills.roots:./skills}") String roots) {
+        java.util.List<String> rootList = java.util.Arrays.stream(roots.split(","))
+                .map(String::trim).filter(s -> !s.isBlank()).toList();
+        return new SkillService(new FilesystemSkillProviderPort(rootList));
     }
 
 }

@@ -20,7 +20,7 @@
 | 11 | 工作区·终端·后台任务 | 建工作区、开终端、跑后台 Job（控制台面板） | [x] |
 | 12 | 目标·计划·待办·工作流 | Goal/Todo 写入事件，工作流可启动/取消（控制台面板） | [x] |
 | 13 | Java 插件 SPI | 安装 JAR → `plugin__<id>__<tool>` 可调用（控制台插件页） | [x] |
-| 14 | Node·MCP·Skills·Subagent | Node/MCP/Skill/Subagent 各跑通一个（控制台面板） | [ ] |
+| 14 | Node·MCP·Skills·Subagent | Node/MCP/Skill/Subagent 各跑通一个（控制台面板） | [x] |
 | 15 | 生产化与可观测性 | API Key 认证、Docker 启动、控制台收尾 | [ ] |
 | 16 | 数字人·协作·A2A（可选） | 数字人房间能收发消息，AgentCard 可访问 | [ ] |
 

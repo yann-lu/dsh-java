@@ -5,6 +5,13 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentRunRegistry;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.AcpSubagentProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.ClaudeCodeSubagentProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.CodexSubagentProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.ForkInProcessProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.SpawnInProcessProvider;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.subagent.SubagentRegistry;
+import cn.xiaofuge.deepseek.harness.domain.skill.ISkillService;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.BasicCompactionEngine;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.ConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.LlmConversationSummarizer;
@@ -108,9 +115,26 @@ public class AgentServiceConfig {
             cn.xiaofuge.deepseek.harness.domain.goal.IGoalCommandService goalCommandService,
             cn.xiaofuge.deepseek.harness.domain.todo.service.TodoWriteService todoWriteService,
             PlanModeService planModeService,
-            cn.xiaofuge.deepseek.harness.domain.schedule.IScheduleService scheduleService) {
+            cn.xiaofuge.deepseek.harness.domain.schedule.IScheduleService scheduleService,
+            ISkillService skillService) {
         return new SessionToolServices(terminalPort, jobRegistryService, goalQueryService, goalCommandService,
-                todoWriteService, planModeService, scheduleService);
+                todoWriteService, planModeService, scheduleService, skillService);
+    }
+
+    @Bean
+    public SubagentRegistry subagentRegistry(
+            ILlmRuntimePort llmRuntimePort,
+            cn.xiaofuge.deepseek.harness.domain.runtime.setting.service.AgentModelSettingResolver resolver,
+            @Value("${harness.subagent.claude-code.command:${HARNESS_CLAUDE_CODE_COMMAND:}}") String claudeCommand,
+            @Value("${harness.subagent.codex.command:${HARNESS_CODEX_COMMAND:}}") String codexCommand,
+            @Value("${harness.acp.command:${HARNESS_ACP_COMMAND:}}") String acpCommand) {
+        SubagentRegistry registry = new SubagentRegistry();
+        registry.register(new SpawnInProcessProvider(llmRuntimePort, resolver));
+        registry.register(new ForkInProcessProvider(llmRuntimePort, resolver));
+        registry.register(new ClaudeCodeSubagentProvider(claudeCommand));
+        registry.register(new CodexSubagentProvider(codexCommand));
+        registry.register(new AcpSubagentProvider(acpCommand));
+        return registry;
     }
 
     @Bean

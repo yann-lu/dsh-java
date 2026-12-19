@@ -52,7 +52,7 @@ public class AgentToolCatalog {
                                        String sessionId, ITerminalPort terminalPort,
                                        IJobRegistryService jobRegistryService) {
         return createRegistry(cwd, sharedRegistry, sandboxMode, sessionId, null,
-                new SessionToolServices(terminalPort, jobRegistryService, null, null, null, null, null));
+                new SessionToolServices(terminalPort, jobRegistryService, null, null, null, null, null, null));
     }
 
     public ToolRegistry createRegistry(Path cwd, ToolRegistry sharedRegistry, SandboxMode sandboxMode,
@@ -100,6 +100,9 @@ public class AgentToolCatalog {
         }
         if (session != null && resolved.planModeService() != null) {
             local.register(new ExitPlanModeTool(session, resolved.planModeService()));
+        }
+        if (resolved.skillService() != null) {
+            local.register(new cn.xiaofuge.deepseek.harness.domain.tool.skill.SkillTool(resolved.skillService(), cwd));
         }
 
         if (sharedRegistry == null) {

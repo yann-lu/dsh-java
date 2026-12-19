@@ -1323,8 +1323,16 @@ function renderExtensions() {
     for (const item of items) card.appendChild(renderItem(item));
     list.appendChild(card);
   };
-  section('MCP Servers', data.mcpServers || [], (s) => el('div', 'card-meta',
-    (s.name || '?') + ' · ' + (s.transport || '?') + ' · tools=' + ((s.tools || []).join(', ') || '-')));
+  section('MCP Servers', data.mcpServers || [], (s) => {
+    const row = el('div', 'card-meta');
+    row.textContent = (s.name || '?') + ' · ' + (s.transport || '?')
+      + ' · connected=' + s.connected + ' · tools=' + ((s.tools || []).join(', ') || '-');
+    const btn = el('button', 'ghost', '移除');
+    btn.style.marginLeft = '6px';
+    btn.addEventListener('click', () => removeMcp(s.name));
+    row.appendChild(btn);
+    return row;
+  });
   section('Skills', data.skills || [], (s) => el('div', 'card-meta',
     (s.name || '?') + ' · ' + (s.description || '') + ' · ' + (s.path || '')));
   section('Subagents', data.subagents || [], (s) => el('div', 'card-meta',
@@ -1339,6 +1347,38 @@ async function refreshExtensions() {
     renderExtensions();
   } catch (err) {
     setHint('extensionHint', '加载扩展清单失败：' + err.message, 'error');
+  }
+}
+
+async function connectMcp(ev) {
+  ev.preventDefault();
+  const payload = {
+    name: $('mcpName').value.trim(),
+    transport: $('mcpTransport').value,
+    command: $('mcpCommand').value.trim() || undefined,
+    url: $('mcpUrl').value.trim() || undefined,
+  };
+  const argsText = $('mcpArgs').value.trim();
+  if (argsText) payload.args = argsText.split(/\s+/);
+  $('mcpConnectBtn').disabled = true;
+  try {
+    const result = await postJson('/api/harness/extensions/mcp', payload);
+    setHint('mcpHint', 'MCP 已连接：' + JSON.stringify(result), 'ok');
+    await refreshExtensions();
+  } catch (err) {
+    setHint('mcpHint', '连接 MCP 失败：' + err.message, 'error');
+  } finally {
+    $('mcpConnectBtn').disabled = false;
+  }
+}
+
+async function removeMcp(name) {
+  try {
+    await deleteJson('/api/harness/extensions/mcp/' + encodeURIComponent(name));
+    setHint('mcpHint', '已移除 MCP：' + name, 'ok');
+    await refreshExtensions();
+  } catch (err) {
+    setHint('mcpHint', '移除 MCP 失败：' + err.message, 'error');
   }
 }
 
@@ -1383,6 +1423,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('refreshPluginsBtn').addEventListener('click', refreshPlugins);
   $('pluginInstallForm').addEventListener('submit', installPlugin);
   $('refreshExtensionsBtn').addEventListener('click', refreshExtensions);
+  $('mcpForm').addEventListener('submit', connectMcp);
   $('taskForm').addEventListener('submit', submitTask);
 
   refreshApprovals();

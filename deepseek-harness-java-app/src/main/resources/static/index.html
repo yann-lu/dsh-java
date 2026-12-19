@@ -306,6 +306,25 @@
           <button class="ghost" id="refreshExtensionsBtn">刷新</button>
         </div>
         <div id="extensionList" class="list"></div>
+        <form id="mcpForm" class="form" style="margin-top:8px">
+          <div class="form-row">
+            <label>name <input id="mcpName" placeholder="如 demo-mcp"></label>
+            <label>transport
+              <select id="mcpTransport">
+                <option value="stdio">stdio</option>
+                <option value="streamable-http">streamable-http</option>
+                <option value="sse">sse</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label>command <input id="mcpCommand" placeholder="python3"></label>
+            <label>args（空格分隔） <input id="mcpArgs" placeholder="scripts/mcp-demo-server.py"></label>
+          </div>
+          <label>url（http 传输时填） <input id="mcpUrl" placeholder="http://127.0.0.1:8765/mcp"></label>
+          <div class="card-actions"><button type="submit" id="mcpConnectBtn">添加并连接 MCP</button></div>
+          <div class="hint" id="mcpHint"></div>
+        </form>
         <div class="hint" id="extensionHint"></div>
       </div>
     </div>
