@@ -129,4 +129,29 @@ public class AgentServiceConfig {
         return new cn.xiaofuge.deepseek.harness.domain.task.service.TaskApprovalService(
                 taskRepository, executionService);
     }
+
+    // ── 第 10 站：模型设置与渠道解析 ───────────────────────────────
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.channel.service.ChannelPresetQueryService channelPresetQueryService() {
+        return new cn.xiaofuge.deepseek.harness.domain.channel.service.ChannelPresetQueryService();
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.runtime.setting.service.ModelSettingService modelSettingService(
+            cn.xiaofuge.deepseek.harness.domain.runtime.setting.adapter.repository.IModelSettingRepository repository) {
+        return new cn.xiaofuge.deepseek.harness.domain.runtime.setting.service.ModelSettingService(repository);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.runtime.setting.service.AgentModelSettingResolver
+            agentModelSettingResolver(
+            cn.xiaofuge.deepseek.harness.domain.runtime.setting.IModelSettingQueryService queryService,
+            @Value("${harness.llm.deepseek.default-provider:${LLM_DEFAULT_PROVIDER:deepseek}}") String fallbackProvider,
+            @Value("${harness.llm.deepseek.default-model:${LLM_DEFAULT_MODEL:deepseek-v4.1-flash}}") String fallbackModel,
+            @Value("${harness.llm.deepseek.base-url:http://127.0.0.1:3425/v1}") String fallbackBaseUrl,
+            @Value("${harness.llm.deepseek.api-key:}") String fallbackApiKey) {
+        return new cn.xiaofuge.deepseek.harness.domain.runtime.setting.service.AgentModelSettingResolver(
+                queryService, fallbackProvider, fallbackProvider, fallbackModel, fallbackBaseUrl, fallbackApiKey);
+    }
 }

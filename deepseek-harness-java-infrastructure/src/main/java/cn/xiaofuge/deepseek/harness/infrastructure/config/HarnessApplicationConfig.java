@@ -9,6 +9,8 @@ import org.springframework.context.annotation.Configuration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import cn.xiaofuge.deepseek.harness.domain.channel.model.valobj.ChannelPreset;
+import cn.xiaofuge.deepseek.harness.domain.channel.model.valobj.ChannelPresets;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.LlmAdapter;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.ResolvedRetryPolicy;
@@ -19,6 +21,7 @@ import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.eventstore.JdbcSessionEventStore;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.InMemoryLlmRuntimePort;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.LlmAdapterFactory;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapter;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DeepSeekAdapterOptions;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.llm.deepseek.DirectSeekCatalogModel;
@@ -75,11 +78,17 @@ public class HarnessApplicationConfig {
      * 注册进内存路由表，后续 {@code stream} 调用即可按 provider 路由到对应适配器。</p>
      */
     @Bean
-    public ILlmRuntimePort llmRuntimePort(List<LlmAdapter> adapters) {
+    public ILlmRuntimePort llmRuntimePort(List<LlmAdapter> adapters, LlmAdapterFactory llmAdapterFactory) {
         InMemoryLlmRuntimePort runtime = new InMemoryLlmRuntimePort();
         for (LlmAdapter adapter : adapters) {
             runtime.registerAdapter(adapter.providerId(), adapter);
         }
+        for (ChannelPreset preset : ChannelPresets.all()) {
+            if (!runtime.hasAdapter(preset.id())) {
+                runtime.registerAdapter(preset.id(), llmAdapterFactory.create(preset.id()));
+            }
+        }
+        runtime.setFallbackFactory(llmAdapterFactory::create);
         return runtime;
     }
 

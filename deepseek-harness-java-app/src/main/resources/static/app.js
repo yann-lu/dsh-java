@@ -22,6 +22,8 @@ const state = {
   pendingTasks: [],
   sessions: [],
   activeSessionId: null,
+  modelSettings: [],
+  modelPresets: [],
 };
 
 // ── 通用小工具 ───────────────────────────────────────────────
@@ -51,6 +53,18 @@ async function postJson(url, payload) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+  const body = await res.json();
+  if (body.code !== '00000') {
+    throw new Error(body.info || ('HTTP ' + res.status));
+  }
+  return body.data;
+}
+
+async function deleteJson(url) {
+  const res = await fetch(url, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
   });
   const body = await res.json();
   if (body.code !== '00000') {
@@ -296,6 +310,7 @@ function switchTab(tab) {
     panel.classList.toggle('active', panel.id === 'panel-' + tab);
   });
   if (tab === 'sessions') refreshSessions();
+  if (tab === 'models') refreshModels();
 }
 
 function switchSubTab(sub) {
@@ -572,6 +587,186 @@ async function refreshSessions() {
   }
 }
 
+// ── 模型设置面板（第 10 站） ─────────────────────────────────
+
+function setModelHint(text, cls) {
+  const hint = $('modelFormHint');
+  hint.textContent = text || '';
+  hint.className = 'hint' + (cls ? ' ' + cls : '');
+}
+
+function renderModelPresets() {
+  const select = $('modelPreset');
+  select.textContent = '';
+  select.appendChild(el('option', '', '— 手动填写 —'));
+  for (const preset of state.modelPresets) {
+    const option = el('option', '', preset.displayName + '（' + preset.id + '）');
+    option.value = preset.id;
+    select.appendChild(option);
+  }
+}
+
+function fillModelSuggestions(models) {
+  const datalist = $('modelSuggestions');
+  datalist.textContent = '';
+  for (const model of models || []) {
+    const option = document.createElement('option');
+    option.value = model;
+    datalist.appendChild(option);
+  }
+}
+
+function applyPreset(presetId) {
+  const preset = state.modelPresets.find((p) => p.id === presetId);
+  if (!preset) return;
+  if (!$('modelChannelCode').value.trim()) $('modelChannelCode').value = preset.id;
+  $('modelProviderCode').value = preset.id;
+  $('modelDisplayName').value = preset.displayName;
+  $('modelProtocol').value = preset.protocol;
+  $('modelBaseUrl').value = preset.baseUrl || '';
+  if (!$('modelCode').value.trim() && preset.modelSuggestions && preset.modelSuggestions.length) {
+    $('modelCode').value = preset.modelSuggestions[0];
+  }
+  fillModelSuggestions(preset.modelSuggestions || []);
+  setModelHint('已按模板填充，可按需修改后保存');
+}
+
+function renderModels() {
+  const list = $('modelList');
+  list.textContent = '';
+  if (!state.modelSettings.length) {
+    list.appendChild(el('div', 'empty', '还没有保存任何模型渠道，使用下方表单新增'));
+    return;
+  }
+  for (const item of state.modelSettings) {
+    const card = el('div', 'card' + (item.active ? ' pending' : ''));
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', item.displayName || item.channelCode));
+    title.appendChild(el('span', 'model-id', item.channelCode));
+    if (item.active) {
+      title.appendChild(el('span', 'status-pill model-active-badge', '当前生效'));
+    } else if (!item.enabled) {
+      title.appendChild(el('span', 'status-pill model-disabled-badge', '未启用'));
+    }
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta',
+      'provider: ' + (item.providerCode || '-') + ' · model: ' + (item.modelCode || '-')
+      + ' · protocol: ' + (item.protocol || '-')));
+    card.appendChild(el('div', 'card-meta',
+      'baseUrl: ' + (item.baseUrl || '(空，走模板兜底)') + ' · apiKeyRef: ' + (item.apiKeyRef || '(空)')));
+    const actions = el('div', 'card-actions');
+    if (item.enabled && !item.active) {
+      const activateBtn = el('button', 'btn-allow', '激活');
+      activateBtn.addEventListener('click', () => activateModel(item.channelCode));
+      actions.appendChild(activateBtn);
+    }
+    const editBtn = el('button', 'btn-cancel', '填入编辑');
+    editBtn.addEventListener('click', () => editModel(item));
+    actions.appendChild(editBtn);
+    const deleteBtn = el('button', 'btn-deny', '删除');
+    deleteBtn.addEventListener('click', () => deleteModel(item.channelCode));
+    actions.appendChild(deleteBtn);
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+function editModel(item) {
+  $('modelPreset').value = '';
+  $('modelChannelCode').value = item.channelCode || '';
+  $('modelProviderCode').value = item.providerCode || '';
+  $('modelDisplayName').value = item.displayName || '';
+  $('modelProtocol').value = item.protocol || 'openai';
+  $('modelBaseUrl').value = item.baseUrl || '';
+  $('modelApiKeyRef').value = item.apiKeyRef || '';
+  $('modelCode').value = item.modelCode || '';
+  $('modelEnabled').checked = !!item.enabled;
+  setModelHint('正在编辑 ' + item.channelCode + '，修改后点击保存');
+}
+
+async function saveModel(ev) {
+  ev.preventDefault();
+  const payload = {
+    channelCode: $('modelChannelCode').value.trim(),
+    displayName: $('modelDisplayName').value.trim() || undefined,
+    providerCode: $('modelProviderCode').value.trim(),
+    modelCode: $('modelCode').value.trim(),
+    baseUrl: $('modelBaseUrl').value.trim() || undefined,
+    apiKeyRef: $('modelApiKeyRef').value.trim() || undefined,
+    protocol: $('modelProtocol').value,
+    enabled: $('modelEnabled').checked,
+  };
+  $('saveModelBtn').disabled = true;
+  try {
+    const saved = await postJson('/api/harness/settings/models', payload);
+    setModelHint('已保存渠道 ' + saved.channelCode + (saved.active ? '（当前生效）' : ''), 'ok');
+    await refreshModels();
+  } catch (err) {
+    setModelHint('保存失败：' + err.message, 'error');
+  } finally {
+    $('saveModelBtn').disabled = false;
+  }
+}
+
+async function activateModel(channelCode) {
+  try {
+    await postJson('/api/harness/settings/models/active', { channelCode });
+    setModelHint('已切换到渠道 ' + channelCode + '，下一轮对话生效', 'ok');
+    await refreshModels();
+  } catch (err) {
+    setModelHint('激活失败：' + err.message, 'error');
+  }
+}
+
+async function deleteModel(channelCode) {
+  if (!window.confirm('确认删除模型渠道 ' + channelCode + '？')) return;
+  try {
+    await deleteJson('/api/harness/settings/models/' + encodeURIComponent(channelCode));
+    setModelHint('已删除渠道 ' + channelCode, 'ok');
+    await refreshModels();
+  } catch (err) {
+    setModelHint('删除失败：' + err.message, 'error');
+  }
+}
+
+async function discoverModels() {
+  const payload = {
+    baseUrl: $('modelBaseUrl').value.trim(),
+    apiKeyRef: $('modelApiKeyRef').value.trim() || undefined,
+    protocol: $('modelProtocol').value,
+  };
+  $('discoverModelsBtn').disabled = true;
+  try {
+    const models = await postJson('/api/harness/settings/models/discover', payload);
+    const list = Array.isArray(models) ? models : [];
+    fillModelSuggestions(list);
+    if (list.length && !$('modelCode').value.trim()) $('modelCode').value = list[0];
+    setModelHint('发现 ' + list.length + ' 个模型，可从 modelCode 下拉选择'
+      + (list.length ? '（' + list.slice(0, 5).join('、') + (list.length > 5 ? '…' : '') + '）' : ''), 'ok');
+  } catch (err) {
+    setModelHint('发现失败：' + err.message + '（已保存的渠道配置保持不变）', 'error');
+  } finally {
+    $('discoverModelsBtn').disabled = false;
+  }
+}
+
+async function refreshModels() {
+  try {
+    const [settings, presets] = await Promise.all([
+      getJson('/api/harness/settings/models'),
+      state.modelPresets.length
+        ? Promise.resolve(state.modelPresets)
+        : getJson('/api/harness/channels/presets'),
+    ]);
+    state.modelSettings = settings || [];
+    state.modelPresets = presets || [];
+    renderModelPresets();
+    renderModels();
+  } catch (err) {
+    setModelHint('加载模型设置失败：' + err.message, 'error');
+  }
+}
+
 // ── 初始化 ───────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -590,9 +785,14 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('refreshApprovalsBtn').addEventListener('click', refreshApprovals);
   $('refreshSessionsBtn').addEventListener('click', refreshSessions);
+  $('refreshModelsBtn').addEventListener('click', refreshModels);
+  $('modelPreset').addEventListener('change', (ev) => applyPreset(ev.target.value));
+  $('modelForm').addEventListener('submit', saveModel);
+  $('discoverModelsBtn').addEventListener('click', discoverModels);
   $('taskForm').addEventListener('submit', submitTask);
 
   refreshApprovals();
   refreshSessions();
+  refreshModels();
   setInterval(refreshApprovals, 2500);
 });

@@ -94,6 +94,9 @@
 | `domain/task/service/TaskSubmissionService` | 5 节点提交策略树 + 3 Filter + 2 策略服务 | simplified | 第 08 站：校验 / 工具解析 / 审批判定 / 落库 / 执行五步顺序代码 |
 | `domain/task/service/HarnessExecutionService` | 同名 | simplified | 第 08 站：CAS 抢执行权、PENDING_APPROVAL 抛异常、失败落 FAILED、幂等 |
 | `domain/task/service/TaskApprovalService` | `ApprovalCommandService` + `ApprovalQueryService` | simplified | 第 08 站：提交期审批 + 待审批列表 |
+| `domain/channel/model/valobj/AuthScheme` / `ChannelPreset` / `ChannelPresetVO` / `ChannelPresets` + `ChannelPresetQueryService` | 同名 | same | 第 10 站：12 个内置模板（OpenAI/Gemini/Grok/DeepSeek/通义/GLM/豆包/Kimi/硅基/Anthropic/Ollama/custom）与模板查询服务；模板只做快捷填充，不落库 |
+| `domain/runtime/setting/model/entity/ModelSettingEntity` + `ModelSettingVO` + `IModelSettingRepository` / `IModelSettingQueryService` / `IModelSettingCommandService` + `ModelSettingService` | 同名 | same | 第 10 站：渠道 CRUD 与「全局唯一 active」不变量；停用/删除 active 时自动选下一个启用渠道，激活禁用渠道抛错 |
+| `domain/runtime/setting/service/AgentModelSettingResolver` + `domain/agent/model/entity/AgentOptions` | 同名 | simplified | 第 10 站：请求显式 channelCode → 数据库 active → 文件兜底；`AgentOptions` 去掉 `ApprovalModeVO`（本仓库审批模式走请求参数，另行处理） |
 
 ## 5. api 模块
 
@@ -101,6 +104,7 @@
 | --- | --- | --- | --- |
 | `api/stream/IAgentStreamApi` | 同名 | same | 契约：`SseEmitter sendMessageStreaming(request)`；trigger 依赖接口，实现留在 `trigger.service.stream` |
 | `api/dto/PendingApprovalDTO` | `PendingApprovalResponseDTO` | simplified | 第 06 站：待办视图（审批 id/session/工具/摘要/参数/时间） |
+| `api/dto/SaveModelSettingRequestDTO` / `ActivateModelSettingRequestDTO` / `DeleteModelSettingRequestDTO` / `ModelSettingResponseDTO` / `ChannelPresetResponseDTO` / `DiscoverModelsRequestDTO` | 同名 | same | 第 10 站：模型设置与渠道模板的协议 DTO |
 
 ## 6. case 模块
 
@@ -121,19 +125,24 @@
 | `cases/agent/AgentDispatchNode` | 同名 | simplified | 第 07 站：执行前按阈值压缩历史（摘要事件写在本轮 userMessage 之前）；摘要失败跳过 |
 | `cases/task/HarnessTaskUseCase` | `SubmitHarnessTaskCaseImpl` + `ApprovalCommandCaseImpl` + 策略树工厂 | simplified | 第 08 站：DTO ↔ 领域命令/结果翻译的薄壳 |
 | `cases/task/AgentTaskExecutionPort` | `execution/adapter/port/IModelExecutionPort` 实现 | simplified | 第 08 站：复用 Agent 链路执行任务 prompt；agentId = sessionId |
-| `cases/config/LlmRequestTemplateProvider` | 原版散在 AgentUseCase | simplified | 第 05 站抽出：渠道配置 → 请求模板，让节点保持零 Spring 注解 |
-| `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配。第 06 站给 Registry 注入审批矩阵/Broker/Hook/沙箱模式 |
+| `cases/config/LlmRequestTemplateProvider` | 原版散在 AgentUseCase | simplified | 第 05 站抽出：渠道配置 → 请求模板，让节点保持零 Spring 注解；第 10 站改为经 `AgentModelSettingResolver` 解析渠道后产出带 provider/model/baseUrl/apiKey/protocol 的模板 |
+| `cases/config/AgentServiceConfig` | 原版在 domain 里用 `@Service` | simplified | 第 05 站：领域服务（Registry/Classifier/Assembler/History）保持零注解，在这里 `@Bean` 装配。第 06 站给 Registry 注入审批矩阵/Broker/Hook/沙箱模式；第 10 站装配 `ChannelPresetQueryService` / `ModelSettingService` / `AgentModelSettingResolver` |
+| `cases/runtime/ModelSettingUseCase` | `ChannelPresetQueryCaseImpl` + `ModelSettingQueryCaseImpl` + `ModelSettingCommandCaseImpl` + 节点策略树 | simplified | 第 10 站：DTO ↔ 领域 VO 翻译与入口校验的薄壳，不建单节点流水线 |
 
 ## 7. infrastructure 模块
 
 | 本仓库 | 原项目 | 状态 | 备注 |
 | --- | --- | --- | --- |
-| `infrastructure/config/HarnessApplicationConfig` | 同名 | simplified | 第 02 站：只装配 `deepSeekAdapter` + `llmRuntimePort`（把容器内所有 `LlmAdapter` Bean 按 `providerId` 注册进内存路由）；原版还注册 openai/ollama 适配器、`LlmAdapterFactory`、`ChannelPresets` 渠道路由与 fallbackFactory，留到 09 站。第 06 站加 `PermissionMatrix` / `RuntimeApprovalBroker` / `HookService` 三个 Bean |
+| `infrastructure/config/HarnessApplicationConfig` | 同名 | simplified | 第 02 站：只装配 `deepSeekAdapter` + `llmRuntimePort`（把容器内所有 `LlmAdapter` Bean 按 `providerId` 注册进内存路由）；第 06 站加 `PermissionMatrix` / `RuntimeApprovalBroker` / `HookService` 三个 Bean；第 10 站注册全部内置模板的协议路由适配器并设置 `fallbackFactory`，任意新 provider 无需新 Bean |
 | `infrastructure/config/ApprovalSettings` + `SandboxSettings` | 原版散在 `@Value` 与 Port 里 | simplified | 第 06 站：`@ConfigurationProperties` 绑定 `harness.approval.*` / `harness.sandbox.*`；列表配置不用 `@Value` |
+| `infrastructure/dao/IHarnessModelSettingDao` + `dao/po/HarnessModelSettingPO` + `adapter/repository/ModelSettingRepository` | 同名 | same | 第 10 站：MyBatis 注解 DAO（upsert + 按 active 查询 + 清空/激活/删除）；仓储用 `@Transactional` 保证「先清后置」原子；`save` active 记录时同样先清空所有 active |
 | `infrastructure/dao/SessionEventMapper` / `SessionHeaderMapper` + `SessionEventRow` / `SessionHeaderRow` | `infrastructure/dao/*`（IHarnessSessionDao / ISessionEventDao / PO / Repository 多层） | simplified | 第 07 站：两个 MyBatis 注解 Mapper + record 行对象；砍掉 PO/Repository 转发层 |
 | `infrastructure/adapter/eventstore/JdbcSessionEventStore` | `JdbcSessionEventStore` | simplified | 第 07 站：整条事件 JSON 落 payload_json；循环单条 insert；无显式事务 |
 | `infrastructure/dao/TaskRepositoryMapper` + `TaskRow` / `TaskSessionRow` / `TaskViewRow` | `infrastructure/dao/*Task*` | simplified | 第 08 站：任务/会话写入 + CAS 条件 UPDATE + JOIN 按状态查询 |
 | `infrastructure/adapter/task/JdbcTaskRepository` | 原版任务/会话两个 Repository | simplified | 第 08 站：两处小事务（save / transition），status 以 harness_session 为准 |
+| `infrastructure/adapter/llm/LlmAdapterFactory` + `ProtocolRoutingAdapter` | 同名 | same | 第 10 站：openai/ollama → `OpenAiCompatibleAdapter`，anthropic → `AnthropicAdapter`；委托适配器按请求携带的 protocol 动态选择，并补齐缺省 baseUrl/apiKey/protocol |
+| `infrastructure/adapter/llm/UpstreamModelSyncService` | 同名 | same | 第 10 站：openai/anthropic 走 `GET {base}/models`，ollama 走 `GET {base}/api/tags`（兼容误填 /v1）；失败抛错由调用方提示，不覆盖已有配置 |
+| `infrastructure/adapter/llm/InMemoryLlmRuntimePort`（重试部分） | 同名 | simplified | 第 10 站前已有 retry + fallbackFactory 骨架；第 10 站补测试覆盖：未转发任何 chunk 时可重试并发出 `StreamChunk.Retry`，预算耗尽标注重试次数，已转发内容不重试，未注册 provider 经 fallbackFactory 动态创建 |
 
 ## 8. trigger 模块
 
@@ -146,7 +155,9 @@
 | `trigger/http/HarnessConsoleController` | `HarnessConsoleQueryController` | simplified | 第 07 站：`GET /api/harness/console/sessions`、`.../{id}/messages`、`.../{id}/events?afterSeq=`；只读、无鉴权与分页 |
 | `trigger/http/HarnessTaskController` | 同名 | simplified | 第 08 站：`POST /api/harness/tasks/submit` + `GET /api/harness/tasks/pending`（待审批列表放这里，因 `/api/harness/approvals/pending` 已是运行期审批） |
 | `trigger/http/TaskApprovalController` | `HarnessApprovalCommandController` | simplified | 第 08 站：`POST /api/harness/approvals/{sessionId}/approve` |
-| （其余待第 03 站起逐个登记） | | | |
+| `trigger/http/HarnessModelSettingController` | `HarnessModelSettingQueryController` + `HarnessModelSettingCommandController` + `HarnessModelDiscoveryController` | simplified | 第 10 站：合并为 `/api/harness/settings/models` 的 GET/POST、`/active`、`/{channelCode}` DELETE、`/discover`；砍掉 API 门面转发层；发现接口直调 `UpstreamModelSyncService` |
+| `trigger/http/HarnessChannelPresetController` | `HarnessChannelPresetController` | simplified | 第 10 站：`GET /api/harness/channels/presets`；经 `ModelSettingUseCase` 调模板查询服务 |
+| （其余待后续站逐个登记） | | | |
 
 ## 9. app 模块
 
@@ -154,7 +165,7 @@
 | --- | --- | --- | --- |
 | `app/.../app/Application.java` | 同名 | same | 从 0 手写（G1.1）：全包扫描 + @MapperScan |
 | `app/.../app/StartupInfoRunner.java` | 同名 | simplified | ApplicationRunner 打印端口/profile/脱敏数据源（G1.3 教练代笔，teach-back 通过） |
-| `app/.../resources/static/index.html` + `app.js` + `app.css` | 同名 | simplified | 第 09 站：对话/审批/任务/会话四个功能区；旧 `sse.html`/`debug.html` 保留 |
+| `app/.../resources/static/index.html` + `app.js` + `app.css` | 同名 | simplified | 第 09 站：对话/审批/任务/会话四个功能区；旧 `sse.html`/`debug.html` 保留；第 10 站新增「模型」面板（渠道列表/模板填充/保存/激活/删除/发现模型） |
 
 ---
 
@@ -171,6 +182,9 @@
 | 审批 REST 两个端点 | 提交期审批 + 运行期审批各一套 API/Controller/Service | 本站只有运行期审批（工具执行前挂起）；提交期审批要等第 08 站有任务对象才有意义 | 第 08 站已补：`/tasks/submit`、`/tasks/pending`、`/approvals/{sessionId}/approve` |
 | 提交期审批不按执行画像强制（ignored `harness.approval.required-profiles: [web]`） | 原版 web 画像一律待审批 | 与第 08 站验收「web + 无工具 = 直接 COMPLETED」矛盾；本站按「启用工具是否命中权限矩阵」判定 | 需要时可在 `TaskSubmissionService.needsApproval` 加一行画像判断 |
 | 任务生命周期事件不写 `harness_session_event_log` | 原版写 task/submitted 等事件 | 与 Agent 对话事件共享 `(session_id, seq)` 唯一键，要先解决 seq 归属 | 状态以 `harness_session.status` 为准，第 12 站做工作流时再统一 |
+| 模型设置不建 API 门面接口（`IHarnessModelSetting*Api`）与单节点 Pipeline | 原版 Controller → Api 门面 → CaseImpl → 策略树节点 | 第 10 站沿用本站 06–09 站的简化风格：Controller → UseCase → 领域服务直连；行为与路径一致 | 需要多入口（gRPC/CLI）时再抽门面 |
+| `AgentModelSettingResolver` 兜底渠道取 `harness.llm.deepseek.default-provider` | 原版取 `default-channel`（默认 default），兜底 provider 固定 custom | 本仓库 `harness.yml` 现有 key 是 `default-provider`，且已验证 provider 路由可从该值取得；兜底时 channel/provider 同取该值 | 保留现有配置 key，避免破坏前序站 |
+| `AgentOptions` 不含 `ApprovalModeVO` | 含 | 本仓库审批模式由请求 `approvalMode` 单独处理，不进模型渠道解析结果 | 保持 |
 
 ---
 
@@ -191,3 +205,4 @@
 | 07 | 落库时机 | 轮末由 Collect 节点批量落增量（`persistedSeq` 记进度） | 原版 `PersistingSessionLog` 覆写 append 逐条同步落库 | 逐 chunk 同步落库等于每条 SSE 增量一次 insert；批量写代价小得多。代价是进程在轮中途崩溃会丢掉这一轮（事件未落库），需要时可在 step 边界加 flush |
 | 08 | 状态流转 | 单句 `UPDATE ... WHERE status = from` CAS + 小事务，模型调用在事务外 | 原版状态机完整但事务边界靠调用方约定 | 把「状态机约束 + 并发唯一推进 + 幂等基础」压进一条 SQL；`HarnessStatus.canTransitionTo` 只做可读规则与单测断言 |
 | 08 | 任务执行 | `AgentTaskExecutionPort` 复用完整 Agent 链路（agentId = sessionId） | 原版 `HarnessExecutionService` 直接调模型端口，不走 ReAct | 复用 ReAct/工具/落库，任务对话可直接用第 07 站控制台查询 |
+| 10 | 渠道切换 | 解析在 `AgentModelSettingResolver`（规则 + 现状查询），模板拼装留在 `LlmRequestTemplateProvider`，运行时由 `ProtocolRoutingAdapter` 读请求里的 protocol 选适配器 | 原版在 AgentResolveNode 里构建 AgentOptions，再经 adapter 层协议路由 | 把「选哪个渠道」与「渠道怎么连」拆开：渠道选择零 Spring、可单测；协议选择留在基础设施并靠 fallbackFactory 承接任意新 provider，新增渠道不需要改配置类 |

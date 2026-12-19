@@ -42,6 +42,7 @@
     <nav class="tabs">
       <button class="tab active" data-tab="approvals">审批 <span class="badge" id="approvalBadge" hidden>0</span></button>
       <button class="tab" data-tab="tasks">任务</button>
+      <button class="tab" data-tab="models">模型</button>
       <button class="tab" data-tab="sessions">会话</button>
     </nav>
 
@@ -79,6 +80,50 @@
         <button type="submit" id="submitTaskBtn">提交任务</button>
       </form>
       <div class="task-result" id="taskResult"></div>
+    </div>
+
+    <!-- 模型设置面板（第 10 站） -->
+    <div class="panel" id="panel-models">
+      <div class="sub-tabs">
+        <span class="hint inline">GET /api/harness/settings/models</span>
+        <button class="ghost" id="refreshModelsBtn">刷新</button>
+      </div>
+      <div id="modelList" class="list"></div>
+
+      <div class="model-form-wrap">
+        <div class="card-title">新增 / 编辑渠道</div>
+        <form id="modelForm" class="form">
+          <label>渠道模板
+            <select id="modelPreset"><option value="">— 手动填写 —</option></select>
+          </label>
+          <div class="form-row">
+            <label>channelCode <input id="modelChannelCode" required placeholder="如 deepseek"></label>
+            <label>providerCode <input id="modelProviderCode" required placeholder="如 deepseek"></label>
+          </div>
+          <div class="form-row">
+            <label>displayName <input id="modelDisplayName" placeholder="展示名（默认同 channelCode）"></label>
+            <label>protocol
+              <select id="modelProtocol">
+                <option value="openai">openai</option>
+                <option value="anthropic">anthropic</option>
+                <option value="ollama">ollama</option>
+              </select>
+            </label>
+          </div>
+          <label>baseUrl <input id="modelBaseUrl" placeholder="https://api.deepseek.com/v1"></label>
+          <div class="form-row">
+            <label>apiKeyRef <input id="modelApiKeyRef" placeholder="API Key（本地渠道可空）"></label>
+            <label>modelCode <input id="modelCode" list="modelSuggestions" required placeholder="如 deepseek-chat"></label>
+          </div>
+          <datalist id="modelSuggestions"></datalist>
+          <label class="check-label"><input type="checkbox" id="modelEnabled" checked> enabled</label>
+          <div class="card-actions">
+            <button type="submit" id="saveModelBtn">保存渠道</button>
+            <button type="button" class="ghost" id="discoverModelsBtn">从上游发现模型</button>
+          </div>
+          <div class="hint" id="modelFormHint"></div>
+        </form>
+      </div>
     </div>
 
     <!-- 会话面板 -->

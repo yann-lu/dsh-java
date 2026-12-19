@@ -168,6 +168,21 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .status-PENDING_APPROVAL { background: var(--warn-soft); color: var(--warn); }
 .status-QUEUED, .status-RUNNING { background: var(--accent-soft); color: var(--accent); }
 
+/* ── 模型设置面板（第 10 站） ── */
+.model-form-wrap { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.form select {
+  font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px;
+  color: var(--text); background: #fff;
+}
+.form-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.form-row label { flex: 1 1 140px; min-width: 0; }
+.form .check-label { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.form .check-label input { width: auto; }
+.hint.error { color: var(--err); }
+.hint.ok { color: var(--ok); }
+.model-active-badge { background: var(--ok-soft); color: var(--ok); }
+.model-disabled-badge { background: #eef0f3; color: var(--muted); }
+
 /* ── 会话面板 ── */
 .session-item { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .session-item:hover { border-color: var(--accent); }
