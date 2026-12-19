@@ -2,9 +2,11 @@ package cn.xiaofuge.deepseek.harness.domain.session.event.model.entity;
 
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantChunkPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantMessagePayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.PlanModeChangePayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SessionEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceIntent;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TodoWritePayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason;
@@ -21,6 +23,8 @@ public sealed interface SessionEvent permits
     SessionEvent.AssistantMessage,
     SessionEvent.ToolCall,
     SessionEvent.ToolResult,
+    SessionEvent.PlanModeChange,
+    SessionEvent.TodoWrite,
     SessionEvent.Generic
 {
 
@@ -129,6 +133,22 @@ public sealed interface SessionEvent permits
         SurfaceIntent surfaceIntent
     ) implements SessionEvent {
         @Override public SessionEventType type() { return SessionEventType.TOOL_RESULT; }
+    }
+
+    /** 计划模式变更事件（第 12 站；不进入呈现面）。 */
+    record PlanModeChange(
+        long seq, Instant time,
+        PlanModeChangePayload data
+    ) implements SessionEvent {
+        @Override public SessionEventType type() { return SessionEventType.PLAN_MODE_CHANGE; }
+    }
+
+    /** 待办列表写入事件（第 12 站；每次写入覆盖之前的列表）。 */
+    record TodoWrite(
+        long seq, Instant time,
+        TodoWritePayload data
+    ) implements SessionEvent {
+        @Override public SessionEventType type() { return SessionEventType.TODO_WRITE; }
     }
 
     /**

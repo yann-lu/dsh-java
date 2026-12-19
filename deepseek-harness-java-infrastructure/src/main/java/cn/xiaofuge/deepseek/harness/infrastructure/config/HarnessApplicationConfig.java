@@ -19,6 +19,11 @@ import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
 import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
 import cn.xiaofuge.deepseek.harness.domain.jobs.adapter.repository.IJobRegistryRepository;
 import cn.xiaofuge.deepseek.harness.domain.jobs.service.JobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.schedule.adapter.repository.IScheduleRepository;
+import cn.xiaofuge.deepseek.harness.domain.workflow.adapter.port.IWorkflowEnginePort;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.schedule.InMemoryScheduleRepository;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.workflow.LocalWorkflowEnginePort;
+import cn.xiaofuge.deepseek.harness.domain.runtime.setting.service.AgentModelSettingResolver;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.terminal.adapter.port.ITerminalPort;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.jobs.InMemoryJobRegistryRepository;
@@ -170,6 +175,19 @@ public class HarnessApplicationConfig {
     @Bean(destroyMethod = "close")
     public IJobRegistryService jobRegistryService(IJobRegistryRepository repository) {
         return new JobRegistryService(repository);
+    }
+
+    // ── 第 12 站：调度仓储与本地工作流引擎 ─────────────────────────
+
+    @Bean
+    public IScheduleRepository scheduleRepository() {
+        return new InMemoryScheduleRepository();
+    }
+
+    @Bean
+    public IWorkflowEnginePort workflowEnginePort(ILlmRuntimePort llmRuntimePort,
+                                                  AgentModelSettingResolver modelSettingResolver) {
+        return new LocalWorkflowEnginePort(llmRuntimePort, modelSettingResolver);
     }
 
 }

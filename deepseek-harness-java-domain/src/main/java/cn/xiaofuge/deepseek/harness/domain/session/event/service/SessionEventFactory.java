@@ -5,14 +5,18 @@ import cn.xiaofuge.deepseek.harness.domain.model.entity.Message;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionEvent;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantChunkPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantMessagePayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.PlanModeChangePayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SessionEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceIntent;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceOp;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TodoItemPayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TodoWritePayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.UserMessagePayload;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * 会话事件工厂：统一构造事件，调用方不手写 time / surfaceIntent。
@@ -89,6 +93,20 @@ public final class SessionEventFactory {
 
     public static SessionEvent.Generic generic(SessionEventType type, String payload) {
         return new SessionEvent.Generic(0, now(), type, payload);
+    }
+
+    // ── 计划模式 / 待办（第 12 站）────────────────────────────────
+
+    public static SessionEvent.PlanModeChange planModeEnter() {
+        return new SessionEvent.PlanModeChange(0, now(), new PlanModeChangePayload("enter", null));
+    }
+
+    public static SessionEvent.PlanModeChange planModeExit(String plan) {
+        return new SessionEvent.PlanModeChange(0, now(), new PlanModeChangePayload("exit", plan));
+    }
+
+    public static SessionEvent.TodoWrite todoWrite(List<TodoItemPayload> todos) {
+        return new SessionEvent.TodoWrite(0, now(), new TodoWritePayload(todos));
     }
 
     /**

@@ -113,6 +113,12 @@ public class SessionLog {
         if (event instanceof SessionEvent.ToolResult e) {
             return new SessionEvent.ToolResult(seq, time, e.data(), e.surfaceIntent());
         }
+        if (event instanceof SessionEvent.PlanModeChange e) {
+            return new SessionEvent.PlanModeChange(seq, time, e.data());
+        }
+        if (event instanceof SessionEvent.TodoWrite e) {
+            return new SessionEvent.TodoWrite(seq, time, e.data());
+        }
         if (event instanceof SessionEvent.Generic e) {
             return new SessionEvent.Generic(seq, time, e.type(), e.payload());
         }

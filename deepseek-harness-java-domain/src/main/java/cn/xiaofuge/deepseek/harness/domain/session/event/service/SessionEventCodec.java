@@ -12,9 +12,12 @@ import cn.xiaofuge.deepseek.harness.domain.model.valobj.ToolResultBlock;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionEvent;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantChunkPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.AssistantMessagePayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.PlanModeChangePayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SessionEventType;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceIntent;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.SurfaceOp;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TodoItemPayload;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TodoWritePayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolCallPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.ToolResultPayload;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.valobj.TurnEndReason;
@@ -104,6 +107,18 @@ public final class SessionEventCodec {
             payload.put("error", e.data().error());
             payload.put("content", e.data().content());
             payload.put("durationMs", e.data().durationMs());
+        } else if (event instanceof SessionEvent.PlanModeChange e) {
+            payload.put("mode", e.data().mode());
+            if (e.data().plan() != null) {
+                payload.put("plan", e.data().plan());
+            }
+        } else if (event instanceof SessionEvent.TodoWrite e) {
+            ArrayNode todos = payload.putArray("todos");
+            for (TodoItemPayload item : e.data().todos()) {
+                ObjectNode node = todos.addObject();
+                node.put("content", item.content());
+                node.put("status", item.status());
+            }
         } else if (event instanceof SessionEvent.Generic e) {
             payload.put("payload", e.payload());
         } else {
@@ -170,6 +185,19 @@ public final class SessionEventCodec {
                                 payload.path("content").asText(""),
                                 payload.path("durationMs").asLong()),
                         surface);
+                case PLAN_MODE_CHANGE -> new SessionEvent.PlanModeChange(seq, time,
+                        new PlanModeChangePayload(
+                                payload.path("mode").asText("enter"),
+                                payload.hasNonNull("plan") ? payload.path("plan").asText() : null));
+                case TODO_WRITE -> {
+                    List<TodoItemPayload> todos = new ArrayList<>();
+                    for (JsonNode item : payload.path("todos")) {
+                        todos.add(new TodoItemPayload(
+                                item.path("content").asText(""),
+                                item.path("status").asText("pending")));
+                    }
+                    yield new SessionEvent.TodoWrite(seq, time, new TodoWritePayload(todos));
+                }
                 default -> new SessionEvent.Generic(seq, time, type, payload.path("payload").asText(""));
             };
         } catch (Exception e) {

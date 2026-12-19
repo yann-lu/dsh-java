@@ -1,6 +1,11 @@
 package cn.xiaofuge.deepseek.harness.domain.tool.service;
 
 import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.plan.ExitPlanModeTool;
+import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionLog;
+import cn.xiaofuge.deepseek.harness.domain.todo.service.TodoWriteTool;
+import cn.xiaofuge.deepseek.harness.domain.tool.goal.GoalTools;
+import cn.xiaofuge.deepseek.harness.domain.tool.schedule.ScheduleTools;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.CompositeToolRegistry;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.InMemoryToolRegistry;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.ToolRegistry;
@@ -34,16 +39,27 @@ import java.nio.file.Path;
 public class AgentToolCatalog {
 
     public ToolRegistry createRegistry(Path cwd, ToolRegistry sharedRegistry) {
-        return createRegistry(cwd, sharedRegistry, SandboxMode.WORKSPACE_WRITE, null, null, null);
+        return createRegistry(cwd, sharedRegistry, SandboxMode.WORKSPACE_WRITE,
+                null, (SessionLog) null, SessionToolServices.empty());
     }
 
     public ToolRegistry createRegistry(Path cwd, ToolRegistry sharedRegistry, SandboxMode sandboxMode) {
-        return createRegistry(cwd, sharedRegistry, sandboxMode, null, null, null);
+        return createRegistry(cwd, sharedRegistry, sandboxMode,
+                null, (SessionLog) null, SessionToolServices.empty());
     }
 
     public ToolRegistry createRegistry(Path cwd, ToolRegistry sharedRegistry, SandboxMode sandboxMode,
                                        String sessionId, ITerminalPort terminalPort,
                                        IJobRegistryService jobRegistryService) {
+        return createRegistry(cwd, sharedRegistry, sandboxMode, sessionId, null,
+                new SessionToolServices(terminalPort, jobRegistryService, null, null, null, null, null));
+    }
+
+    public ToolRegistry createRegistry(Path cwd, ToolRegistry sharedRegistry, SandboxMode sandboxMode,
+                                       String sessionId, SessionLog session, SessionToolServices services) {
+        SessionToolServices resolved = services == null ? SessionToolServices.empty() : services;
+        ITerminalPort terminalPort = resolved.terminalPort();
+        IJobRegistryService jobRegistryService = resolved.jobRegistryService();
         SandboxPolicy sandbox = SandboxPolicy.of(cwd, sandboxMode);
         LocalShellRunner shellRunner = new LocalShellRunner();
 
@@ -65,6 +81,25 @@ public class AgentToolCatalog {
             local.register(new JobListTool(jobRegistryService, ownerSessionId));
             local.register(new JobOutputTool(jobRegistryService, ownerSessionId));
             local.register(new JobKillTool(jobRegistryService, ownerSessionId));
+        }
+        String ownerSessionId = sessionId == null ? "" : sessionId;
+        if (resolved.goalQueryService() != null) {
+            local.register(new GoalTools.Get(resolved.goalQueryService(), ownerSessionId));
+        }
+        if (resolved.goalCommandService() != null) {
+            local.register(new GoalTools.Create(resolved.goalCommandService(), ownerSessionId));
+            local.register(new GoalTools.Update(resolved.goalCommandService(), ownerSessionId));
+        }
+        if (resolved.scheduleService() != null) {
+            local.register(new ScheduleTools.Create(resolved.scheduleService(), ownerSessionId));
+            local.register(new ScheduleTools.ListAll(resolved.scheduleService(), ownerSessionId));
+            local.register(new ScheduleTools.Delete(resolved.scheduleService(), ownerSessionId));
+        }
+        if (session != null && resolved.todoWriteService() != null) {
+            local.register(new TodoWriteTool(session, false, resolved.todoWriteService()));
+        }
+        if (session != null && resolved.planModeService() != null) {
+            local.register(new ExitPlanModeTool(session, resolved.planModeService()));
         }
 
         if (sharedRegistry == null) {

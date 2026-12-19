@@ -15,6 +15,7 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.BasicCompact
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.ConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.ReactLoopAgent;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
+import cn.xiaofuge.deepseek.harness.domain.plan.service.PlanModeService;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import org.springframework.stereotype.Component;
 
@@ -54,6 +55,7 @@ public class AgentMessageFactory {
     private final ConversationHistory conversationHistory;
     private final BasicCompactionEngine compactionEngine;
     private final ConversationSummarizer summarizer;
+    private final PlanModeService planModeService;
 
     /** 兼容旧调用方（单测）：不压缩。 */
     public AgentMessageFactory(AgentRunRegistry agentRegistry,
@@ -64,7 +66,20 @@ public class AgentMessageFactory {
                                AgentIntentClassifier intentClassifier,
                                ConversationHistory conversationHistory) {
         this(agentRegistry, sessionEventStore, llmRuntimePort, templateProvider, promptAssembler,
-                intentClassifier, conversationHistory, null, null);
+                intentClassifier, conversationHistory, null, null, null);
+    }
+
+    public AgentMessageFactory(AgentRunRegistry agentRegistry,
+                               ISessionEventStore sessionEventStore,
+                               ILlmRuntimePort llmRuntimePort,
+                               LlmRequestTemplateProvider templateProvider,
+                               SystemPromptAssembler promptAssembler,
+                               AgentIntentClassifier intentClassifier,
+                               ConversationHistory conversationHistory,
+                               BasicCompactionEngine compactionEngine,
+                               ConversationSummarizer summarizer) {
+        this(agentRegistry, sessionEventStore, llmRuntimePort, templateProvider, promptAssembler,
+                intentClassifier, conversationHistory, compactionEngine, summarizer, null);
     }
 
     /** Spring 用这个构造器（有多个构造器时必须显式标注，否则容器找不到无参构造）。 */
@@ -77,7 +92,8 @@ public class AgentMessageFactory {
                                AgentIntentClassifier intentClassifier,
                                ConversationHistory conversationHistory,
                                BasicCompactionEngine compactionEngine,
-                               ConversationSummarizer summarizer) {
+                               ConversationSummarizer summarizer,
+                               PlanModeService planModeService) {
         this.agentRegistry = agentRegistry;
         this.sessionEventStore = sessionEventStore;
         this.llmRuntimePort = llmRuntimePort;
@@ -87,6 +103,7 @@ public class AgentMessageFactory {
         this.conversationHistory = conversationHistory;
         this.compactionEngine = compactionEngine;
         this.summarizer = summarizer;
+        this.planModeService = planModeService;
     }
 
     /** 阻塞形态：所有 sink 都是空操作。 */
@@ -125,7 +142,7 @@ public class AgentMessageFactory {
                 new AgentCollectNode(sessionEventStore);
         StrategyHandler<AgentMessageRequestDTO, AgentMessageContext, AgentMessageResponseDTO> dispatch =
                 new AgentDispatchNode(reactLoopAgent, promptAssembler, conversationHistory,
-                        templateProvider, compactionEngine, summarizer, collect);
+                        templateProvider, compactionEngine, summarizer, planModeService, collect);
         StrategyHandler<AgentMessageRequestDTO, AgentMessageContext, AgentMessageResponseDTO> intent =
                 new AgentIntentNode(new ModelIntentClassifier(intentClassifier, llmRuntimePort, templateProvider),
                         conversationHistory, dispatch);

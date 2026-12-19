@@ -27,6 +27,7 @@ const state = {
   workspaces: [],
   terminals: [],
   jobs: [],
+  schedules: [],
 };
 
 // ── 通用小工具 ───────────────────────────────────────────────
@@ -316,6 +317,7 @@ function switchTab(tab) {
   if (tab === 'models') refreshModels();
   if (tab === 'workspaces') refreshWorkspaces();
   if (tab === 'terminal') { refreshTerminals(); refreshJobs(); }
+  if (tab === 'planning') refreshSchedules();
 }
 
 function switchSubTab(sub) {
@@ -1039,6 +1041,172 @@ async function killJob(jobId) {
   }
 }
 
+// ── 规划面板（第 12 站） ─────────────────────────────────────
+
+function planningSessionId() {
+  const id = $('planSessionId').value.trim();
+  if (!id) throw new Error('请先填写 sessionId');
+  return id;
+}
+
+async function queryGoal() {
+  try {
+    const sessionId = planningSessionId();
+    const data = await getJson('/api/harness/goals/' + encodeURIComponent(sessionId));
+    $('goalBox').textContent = JSON.stringify(data, null, 2);
+  } catch (err) {
+    setHint('goalHint', '查询目标失败：' + err.message, 'error');
+  }
+}
+
+async function submitGoal(ev) {
+  ev.preventDefault();
+  try {
+    const sessionId = planningSessionId();
+    const payload = { action: $('goalAction').value };
+    if ($('goalTitle').value.trim()) payload.title = $('goalTitle').value.trim();
+    if ($('goalDescription').value.trim()) payload.description = $('goalDescription').value.trim();
+    if ($('goalBlockedReason').value.trim()) payload.blockedReason = $('goalBlockedReason').value.trim();
+    const maxRounds = $('goalMaxRounds').value.trim();
+    if (maxRounds) payload.maxRounds = Number(maxRounds);
+    const data = await postJson('/api/harness/goals/' + encodeURIComponent(sessionId), payload);
+    $('goalBox').textContent = JSON.stringify(data, null, 2);
+    setHint('goalHint', '目标命令已提交', 'ok');
+  } catch (err) {
+    setHint('goalHint', '提交目标失败：' + err.message, 'error');
+  }
+}
+
+async function queryTodos() {
+  try {
+    const sessionId = planningSessionId();
+    const data = await getJson('/api/harness/todos/' + encodeURIComponent(sessionId));
+    $('todoBox').textContent = JSON.stringify(data, null, 2);
+  } catch (err) {
+    setHint('planHint', '查询待办失败：' + err.message, 'error');
+  }
+}
+
+async function enterPlanMode() {
+  try {
+    const agentId = $('planAgentId').value.trim();
+    if (!agentId) throw new Error('agentId 不能为空');
+    const data = await postJson('/api/harness/plan/enter', { agentId });
+    $('planSessionId').value = data.sessionId || $('planSessionId').value;
+    setHint('planHint', '已进入计划模式：' + JSON.stringify(data), 'ok');
+  } catch (err) {
+    setHint('planHint', '进入计划模式失败：' + err.message, 'error');
+  }
+}
+
+async function queryPlanState() {
+  try {
+    const agentId = $('planAgentId').value.trim();
+    if (!agentId) throw new Error('agentId 不能为空');
+    const data = await getJson('/api/harness/plan/' + encodeURIComponent(agentId));
+    $('planSessionId').value = data.sessionId || $('planSessionId').value;
+    setHint('planHint', '计划模式状态：' + JSON.stringify(data), 'ok');
+  } catch (err) {
+    setHint('planHint', '查询计划模式失败：' + err.message, 'error');
+  }
+}
+
+async function runWorkflow(ev) {
+  ev.preventDefault();
+  const prompt = $('workflowPrompt').value.trim();
+  if (!prompt) return;
+  const out = $('workflowOutput');
+  out.textContent = '';
+  $('workflowRunBtn').disabled = true;
+  try {
+    const res = await fetch('/api/workflow/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ prompt }),
+    });
+    if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      out.textContent += decoder.decode(value, { stream: true });
+    }
+    out.textContent += decoder.decode();
+  } catch (err) {
+    out.textContent += '\n[错误] ' + err.message;
+  } finally {
+    $('workflowRunBtn').disabled = false;
+  }
+}
+
+function renderSchedules() {
+  const list = $('scheduleList');
+  list.textContent = '';
+  if (!state.schedules.length) {
+    list.appendChild(el('div', 'empty', '暂无提醒'));
+    return;
+  }
+  for (const view of state.schedules) {
+    const record = view.record || {};
+    const card = el('div', 'card');
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', record.prompt || record.id));
+    title.appendChild(el('span', 'model-id', record.id));
+    title.appendChild(el('span', 'status-pill', view.state));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta',
+      'kind: ' + record.kind + ' · at: ' + record.scheduledAt + ' · every: ' + (record.everySeconds || '-')));
+    const actions = el('div', 'card-actions');
+    const del = el('button', 'btn-deny', '删除');
+    del.addEventListener('click', () => deleteSchedule(record.id));
+    actions.appendChild(del);
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function refreshSchedules() {
+  const sessionId = $('planSessionId').value.trim();
+  if (!sessionId) {
+    state.schedules = [];
+    renderSchedules();
+    return;
+  }
+  try {
+    const list = await getJson('/api/harness/schedules?sessionId=' + encodeURIComponent(sessionId));
+    state.schedules = list || [];
+    renderSchedules();
+  } catch (err) {
+    setHint('scheduleHint', '加载提醒失败：' + err.message, 'error');
+  }
+}
+
+async function createSchedule(ev) {
+  ev.preventDefault();
+  try {
+    const sessionId = planningSessionId();
+    const payload = { sessionId, prompt: $('schedulePrompt').value.trim() };
+    if ($('scheduleEvery').value.trim()) payload.everySeconds = Number($('scheduleEvery').value);
+    else payload.afterSeconds = Number($('scheduleAfter').value || 60);
+    await postJson('/api/harness/schedules', payload);
+    setHint('scheduleHint', '已创建提醒', 'ok');
+    await refreshSchedules();
+  } catch (err) {
+    setHint('scheduleHint', '创建失败：' + err.message, 'error');
+  }
+}
+
+async function deleteSchedule(id) {
+  try {
+    const sessionId = planningSessionId();
+    await deleteJson('/api/harness/schedules/' + encodeURIComponent(sessionId) + '/' + encodeURIComponent(id));
+    await refreshSchedules();
+  } catch (err) {
+    setHint('scheduleHint', '删除失败：' + err.message, 'error');
+  }
+}
+
 // ── 初始化 ───────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1069,6 +1237,14 @@ document.addEventListener('DOMContentLoaded', () => {
   $('readTerminalBtn').addEventListener('click', readTerminal);
   $('closeTerminalBtn').addEventListener('click', () => closeTerminal(null));
   $('refreshJobsBtn').addEventListener('click', refreshJobs);
+  $('queryGoalBtn').addEventListener('click', queryGoal);
+  $('queryTodosBtn').addEventListener('click', queryTodos);
+  $('enterPlanBtn').addEventListener('click', enterPlanMode);
+  $('planStateBtn').addEventListener('click', queryPlanState);
+  $('goalForm').addEventListener('submit', submitGoal);
+  $('workflowForm').addEventListener('submit', runWorkflow);
+  $('refreshSchedulesBtn').addEventListener('click', refreshSchedules);
+  $('scheduleForm').addEventListener('submit', createSchedule);
   $('taskForm').addEventListener('submit', submitTask);
 
   refreshApprovals();

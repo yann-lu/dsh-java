@@ -45,6 +45,7 @@
       <button class="tab" data-tab="models">模型</button>
       <button class="tab" data-tab="workspaces">工作区</button>
       <button class="tab" data-tab="terminal">终端</button>
+      <button class="tab" data-tab="planning">规划</button>
       <button class="tab" data-tab="sessions">会话</button>
     </nav>
 
@@ -193,6 +194,79 @@
         </div>
         <div id="jobList" class="list"></div>
         <pre id="jobOutput" class="card-body terminal-output"></pre>
+      </div>
+    </div>
+
+    <!-- 规划面板（第 12 站）：目标 / 计划模式 / 待办 / 工作流 / 调度 -->
+    <div class="panel" id="panel-planning">
+      <div class="sub-tabs">
+        <span class="hint inline">Goal / Plan / Todo / Workflow / Schedule</span>
+      </div>
+      <div class="form">
+        <div class="form-row">
+          <label>sessionId <input id="planSessionId" placeholder="从会话面板复制"></label>
+          <label>agentId（计划模式）<input id="planAgentId" value="console-1"></label>
+        </div>
+        <div class="card-actions">
+          <button type="button" class="ghost" id="queryGoalBtn">查询目标</button>
+          <button type="button" class="ghost" id="queryTodosBtn">查询待办</button>
+          <button type="button" class="ghost" id="enterPlanBtn">进入计划模式</button>
+          <button type="button" class="ghost" id="planStateBtn">计划模式状态</button>
+        </div>
+        <pre id="goalBox" class="card-body terminal-output"></pre>
+        <pre id="todoBox" class="card-body terminal-output"></pre>
+        <div class="hint" id="planHint"></div>
+      </div>
+
+      <div class="model-form-wrap">
+        <div class="card-title">目标操作</div>
+        <form id="goalForm" class="form">
+          <div class="form-row">
+            <label>action
+              <select id="goalAction">
+                <option value="CREATE">CREATE</option>
+                <option value="UPDATE">UPDATE</option>
+                <option value="PAUSE">PAUSE</option>
+                <option value="RESUME">RESUME</option>
+                <option value="COMPLETE">COMPLETE</option>
+                <option value="BLOCK">BLOCK</option>
+                <option value="CLEAR">CLEAR</option>
+              </select>
+            </label>
+            <label>title <input id="goalTitle" placeholder="目标标题"></label>
+            <label>maxRounds <input id="goalMaxRounds" type="number" placeholder="256"></label>
+          </div>
+          <label>description <input id="goalDescription" placeholder="目标描述"></label>
+          <label>blockedReason <input id="goalBlockedReason" placeholder="阻塞原因（BLOCK 时填）"></label>
+          <div class="card-actions"><button type="submit" id="goalSubmitBtn">提交目标命令</button></div>
+          <div class="hint" id="goalHint"></div>
+        </form>
+      </div>
+
+      <div class="model-form-wrap">
+        <div class="card-title">工作流</div>
+        <form id="workflowForm" class="form">
+          <label>prompt <textarea id="workflowPrompt" rows="2" placeholder="如：分三步介绍这个项目"></textarea></label>
+          <div class="card-actions"><button type="submit" id="workflowRunBtn">流式运行</button></div>
+          <pre id="workflowOutput" class="card-body terminal-output"></pre>
+        </form>
+      </div>
+
+      <div class="model-form-wrap">
+        <div class="sub-tabs">
+          <span class="hint inline">调度提醒（内存，重启丢失）</span>
+          <button type="button" class="ghost" id="refreshSchedulesBtn">刷新</button>
+        </div>
+        <div id="scheduleList" class="list"></div>
+        <form id="scheduleForm" class="form" style="margin-top:8px">
+          <div class="form-row">
+            <label>prompt <input id="schedulePrompt" placeholder="提醒内容"></label>
+            <label>afterSeconds <input id="scheduleAfter" type="number" placeholder="60"></label>
+            <label>everySeconds <input id="scheduleEvery" type="number" placeholder="可选"></label>
+          </div>
+          <div class="card-actions"><button type="submit" id="scheduleCreateBtn">创建提醒</button></div>
+          <div class="hint" id="scheduleHint"></div>
+        </form>
       </div>
     </div>
 

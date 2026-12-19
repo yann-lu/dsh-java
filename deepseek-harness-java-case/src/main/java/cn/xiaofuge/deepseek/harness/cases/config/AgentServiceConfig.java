@@ -11,8 +11,10 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.LlmConversat
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.plan.service.PlanModeService;
 import cn.xiaofuge.deepseek.harness.domain.terminal.adapter.port.ITerminalPort;
 import cn.xiaofuge.deepseek.harness.domain.terminal.service.TerminalService;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.SessionToolServices;
 import cn.xiaofuge.deepseek.harness.domain.session.conversation.ConversationQueryService;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
@@ -50,16 +52,59 @@ public class AgentServiceConfig {
     public AgentRunRegistry agentRunRegistry(PermissionMatrix permissionMatrix,
                                             RuntimeApprovalBroker approvalBroker,
                                             HookService hookService,
-                                            ITerminalPort terminalPort,
-                                            IJobRegistryService jobRegistryService,
+                                            SessionToolServices sessionToolServices,
                                             @Value("${harness.sandbox.default-mode:WORKSPACE_WRITE}") String sandboxMode) {
         return new AgentRunRegistry(null, permissionMatrix, approvalBroker, hookService,
-                SandboxMode.from(sandboxMode), terminalPort, jobRegistryService);
+                SandboxMode.from(sandboxMode), sessionToolServices);
     }
 
     @Bean
     public TerminalService terminalService(ITerminalPort terminalPort) {
         return new TerminalService(terminalPort);
+    }
+
+    // ── 第 12 站：目标、计划、待办、工作流、调度 ──────────────────
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.goal.service.GoalService goalService(
+            cn.xiaofuge.deepseek.harness.domain.goal.adapter.repository.IGoalRepository goalRepository,
+            @Value("${harness.goal.default-max-rounds:256}") int defaultMaxRounds) {
+        return new cn.xiaofuge.deepseek.harness.domain.goal.service.GoalService(goalRepository, defaultMaxRounds);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.todo.service.TodoWriteService todoWriteService() {
+        return new cn.xiaofuge.deepseek.harness.domain.todo.service.TodoWriteService();
+    }
+
+    @Bean
+    public PlanModeService planModeService() {
+        return new PlanModeService();
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.schedule.service.ScheduleService scheduleService(
+            cn.xiaofuge.deepseek.harness.domain.schedule.adapter.repository.IScheduleRepository repository) {
+        return new cn.xiaofuge.deepseek.harness.domain.schedule.service.ScheduleService(repository);
+    }
+
+    @Bean
+    public SessionToolServices sessionToolServices(
+            ITerminalPort terminalPort,
+            IJobRegistryService jobRegistryService,
+            cn.xiaofuge.deepseek.harness.domain.goal.IGoalQueryService goalQueryService,
+            cn.xiaofuge.deepseek.harness.domain.goal.IGoalCommandService goalCommandService,
+            cn.xiaofuge.deepseek.harness.domain.todo.service.TodoWriteService todoWriteService,
+            PlanModeService planModeService,
+            cn.xiaofuge.deepseek.harness.domain.schedule.IScheduleService scheduleService) {
+        return new SessionToolServices(terminalPort, jobRegistryService, goalQueryService, goalCommandService,
+                todoWriteService, planModeService, scheduleService);
+    }
+
+    @Bean
+    public cn.xiaofuge.deepseek.harness.domain.workflow.service.WorkflowService workflowService(
+            cn.xiaofuge.deepseek.harness.domain.workflow.adapter.port.IWorkflowEnginePort enginePort) {
+        return new cn.xiaofuge.deepseek.harness.domain.workflow.service.WorkflowService(enginePort);
     }
 
     @Bean

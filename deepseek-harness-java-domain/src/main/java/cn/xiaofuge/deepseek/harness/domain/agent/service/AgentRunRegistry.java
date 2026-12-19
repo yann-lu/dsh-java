@@ -18,6 +18,7 @@ import cn.xiaofuge.deepseek.harness.domain.tool.service.AgentToolCatalog;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.MatrixRuntimeApprovalGate;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.RuntimeApprovalGate;
+import cn.xiaofuge.deepseek.harness.domain.tool.service.SessionToolServices;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.ToolCallExecutor;
 
 import java.nio.file.Path;
@@ -70,6 +71,8 @@ public class AgentRunRegistry {
     private final ITerminalPort terminalPort;
     /** 后台任务注册表（第 11 站，可为空）。 */
     private final IJobRegistryService jobRegistryService;
+    /** 第 12 站起的领域工具服务集合（goal/todo/plan/schedule）。 */
+    private final SessionToolServices toolServices;
     /** 每个会话通过工具打开的终端会话 id，用于取消/结束时回收。 */
     private final Map<String, Set<String>> sessionTerminals = new ConcurrentHashMap<>();
 
@@ -99,13 +102,24 @@ public class AgentRunRegistry {
                             SandboxMode sandboxMode,
                             ITerminalPort terminalPort,
                             IJobRegistryService jobRegistryService) {
+        this(sharedRegistry, permissionMatrix, approvalBroker, hookService, sandboxMode,
+                new SessionToolServices(terminalPort, jobRegistryService, null, null, null, null, null));
+    }
+
+    public AgentRunRegistry(ToolRegistry sharedRegistry,
+                            PermissionMatrix permissionMatrix,
+                            RuntimeApprovalBroker approvalBroker,
+                            HookService hookService,
+                            SandboxMode sandboxMode,
+                            SessionToolServices toolServices) {
         this.sharedRegistry = sharedRegistry;
         this.permissionMatrix = permissionMatrix == null ? PermissionMatrix.empty() : permissionMatrix;
         this.approvalBroker = approvalBroker;
         this.hookService = hookService;
         this.sandboxMode = sandboxMode == null ? SandboxMode.WORKSPACE_WRITE : sandboxMode;
-        this.terminalPort = terminalPort;
-        this.jobRegistryService = jobRegistryService;
+        this.toolServices = toolServices == null ? SessionToolServices.empty() : toolServices;
+        this.terminalPort = this.toolServices.terminalPort();
+        this.jobRegistryService = this.toolServices.jobRegistryService();
     }
 
     /**
@@ -136,9 +150,16 @@ public class AgentRunRegistry {
             return Optional.empty();
         }
         Path cwd = normalized(newCwd);
-        ToolRegistry registry = buildRegistry(cwd, run.sessionId());
+        ToolRegistry registry = buildRegistry(cwd, run.sessionId(), run.sessionLog());
         run.rebind(cwd, registry, newExecutor(registry, run.sessionLog(), run.approvalGate()));
         return Optional.of(run);
+    }
+
+    public Optional<AgentRun> findBySessionId(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return Optional.empty();
+        }
+        return runs.values().stream().filter(run -> sessionId.equals(run.sessionId())).findFirst();
     }
 
     /**
@@ -179,7 +200,7 @@ public class AgentRunRegistry {
         SessionLog log = new SessionLog(sessionId);
         log.restore(events);
         Path resolved = normalized(cwd);
-        ToolRegistry registry = buildRegistry(resolved, sessionId);
+        ToolRegistry registry = buildRegistry(resolved, sessionId, log);
         RuntimeApprovalGate gate = buildGate(sessionId);
         AgentRun run = new AgentRun(agentId, sessionId, log, resolved, registry,
                 newExecutor(registry, log, gate));
@@ -192,7 +213,7 @@ public class AgentRunRegistry {
 
     private AgentRun create(String agentId, Path cwd) {
         SessionLog sessionLog = new SessionLog(UUID.randomUUID().toString());
-        ToolRegistry registry = buildRegistry(cwd, sessionLog.sessionId());
+        ToolRegistry registry = buildRegistry(cwd, sessionLog.sessionId(), sessionLog);
         RuntimeApprovalGate gate = buildGate(sessionLog.sessionId());
         AgentRun run = new AgentRun(agentId, sessionLog.sessionId(), sessionLog, cwd, registry,
                 newExecutor(registry, sessionLog, gate));
@@ -236,9 +257,17 @@ public class AgentRunRegistry {
      * <p>工具实例不能共享：它们绑定了 cwd 和沙箱模式，是有状态的。两个不同工作区的会话
      * 共用一个 FsWriteTool，文件会写到同一个地方——这种 bug 极难查，因为两边代码都对。</p>
      */
-    private ToolRegistry buildRegistry(Path cwd, String sessionId) {
+    private ToolRegistry buildRegistry(Path cwd, String sessionId, SessionLog sessionLog) {
+        SessionToolServices effective = new SessionToolServices(
+                trackingTerminalPort(sessionId),
+                toolServices.jobRegistryService(),
+                toolServices.goalQueryService(),
+                toolServices.goalCommandService(),
+                toolServices.todoWriteService(),
+                toolServices.planModeService(),
+                toolServices.scheduleService());
         return toolCatalog.createRegistry(cwd, sharedRegistry, sandboxMode,
-                sessionId, trackingTerminalPort(sessionId), jobRegistryService);
+                sessionId, sessionLog, effective);
     }
 
     /** 包一层端口：记录每个会话打开过哪些终端，取消时按会话统一回收。 */

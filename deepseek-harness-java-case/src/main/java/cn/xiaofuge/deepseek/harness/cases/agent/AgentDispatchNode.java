@@ -14,6 +14,7 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.SystemPromptAssembler;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.BasicCompactionEngine;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.ConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.ReactLoopAgent;
+import cn.xiaofuge.deepseek.harness.domain.plan.service.PlanModeService;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.GenerateOptions;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.Message;
 import cn.xiaofuge.deepseek.harness.domain.model.entity.MessageSource;
@@ -62,6 +63,7 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
     private final LlmRequestTemplateProvider templateProvider;
     private final BasicCompactionEngine compactionEngine;
     private final ConversationSummarizer summarizer;
+    private final PlanModeService planModeService;
 
     public AgentDispatchNode(ReactLoopAgent reactLoopAgent,
                              SystemPromptAssembler promptAssembler,
@@ -80,6 +82,18 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
                              ConversationSummarizer summarizer,
                              StrategyHandler<AgentMessageRequestDTO, AgentMessageContext,
                                      AgentMessageResponseDTO> next) {
+        this(reactLoopAgent, promptAssembler, history, templateProvider, compactionEngine, summarizer, null, next);
+    }
+
+    public AgentDispatchNode(ReactLoopAgent reactLoopAgent,
+                             SystemPromptAssembler promptAssembler,
+                             ConversationHistory history,
+                             LlmRequestTemplateProvider templateProvider,
+                             BasicCompactionEngine compactionEngine,
+                             ConversationSummarizer summarizer,
+                             PlanModeService planModeService,
+                             StrategyHandler<AgentMessageRequestDTO, AgentMessageContext,
+                                     AgentMessageResponseDTO> next) {
         super(next);
         this.reactLoopAgent = reactLoopAgent;
         this.promptAssembler = promptAssembler;
@@ -87,6 +101,7 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
         this.templateProvider = templateProvider;
         this.compactionEngine = compactionEngine;
         this.summarizer = summarizer;
+        this.planModeService = planModeService;
     }
 
     @Override
@@ -125,6 +140,12 @@ public class AgentDispatchNode extends AbstractStrategyRouter<AgentMessageReques
             // ── 4. 装配提示词：身份 + cwd + 本轮意图 ────────────────────
             AgentIntent intent = context.intent() != null ? context.intent() : AgentIntent.CHAT;
             String systemPrompt = promptAssembler.assemble(agent, intent);
+            if (planModeService != null) {
+                String planInstruction = planModeService.promptInstruction(session);
+                if (planInstruction != null && !planInstruction.isBlank()) {
+                    systemPrompt = systemPrompt + "\n\n" + planInstruction;
+                }
+            }
             context.systemPrompt(systemPrompt);
             log.info("[Dispatch] agentId={} turn={} 历史 {} 条 + 本轮 1 条，意图={}",
                     agent.agentId(), turn, conversation.size() - 1, intent);
