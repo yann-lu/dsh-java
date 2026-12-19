@@ -16,7 +16,13 @@ import cn.xiaofuge.deepseek.harness.domain.llm.adapter.LlmAdapter;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.ResolvedRetryPolicy;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
 import cn.xiaofuge.deepseek.harness.domain.llm.model.valobj.LlmErrorCodes;
+import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.jobs.adapter.repository.IJobRegistryRepository;
+import cn.xiaofuge.deepseek.harness.domain.jobs.service.JobRegistryService;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
+import cn.xiaofuge.deepseek.harness.domain.terminal.adapter.port.ITerminalPort;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.jobs.InMemoryJobRegistryRepository;
+import cn.xiaofuge.deepseek.harness.infrastructure.adapter.terminal.LocalTerminalPort;
 import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
 import cn.xiaofuge.deepseek.harness.domain.tool.service.PermissionMatrix;
 import cn.xiaofuge.deepseek.harness.infrastructure.adapter.eventstore.JdbcSessionEventStore;
@@ -144,6 +150,26 @@ public class HarnessApplicationConfig {
             @Value("${harness.llm.deepseek.default-model:deepseek-v4.1-flash}") String defaultModel) {
         return new cn.xiaofuge.deepseek.harness.infrastructure.adapter.task.JdbcTaskRepository(
                 mapper, objectMapper, defaultModel);
+    }
+
+    // ── 第 11 站：终端与后台任务 ──────────────────────────────────
+
+    /** 本地终端端口：常驻 shell 会话，默认工作目录来自 harness.terminal.default-cwd。 */
+    @Bean
+    public ITerminalPort terminalPort(@Value("${harness.terminal.default-cwd:${user.dir}}") String defaultCwd) {
+        return new LocalTerminalPort(defaultCwd);
+    }
+
+    /** 后台任务仓储（内存版；重启即丢）。 */
+    @Bean
+    public IJobRegistryRepository jobRegistryRepository() {
+        return new InMemoryJobRegistryRepository();
+    }
+
+    /** 后台任务注册表：进程关闭时取消所有仍运行的任务并停掉线程池。 */
+    @Bean(destroyMethod = "close")
+    public IJobRegistryService jobRegistryService(IJobRegistryRepository repository) {
+        return new JobRegistryService(repository);
     }
 
 }

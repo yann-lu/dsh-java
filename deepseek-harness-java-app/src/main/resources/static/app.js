@@ -24,6 +24,9 @@ const state = {
   activeSessionId: null,
   modelSettings: [],
   modelPresets: [],
+  workspaces: [],
+  terminals: [],
+  jobs: [],
 };
 
 // ── 通用小工具 ───────────────────────────────────────────────
@@ -311,6 +314,8 @@ function switchTab(tab) {
   });
   if (tab === 'sessions') refreshSessions();
   if (tab === 'models') refreshModels();
+  if (tab === 'workspaces') refreshWorkspaces();
+  if (tab === 'terminal') { refreshTerminals(); refreshJobs(); }
 }
 
 function switchSubTab(sub) {
@@ -767,6 +772,273 @@ async function refreshModels() {
   }
 }
 
+// ── 工作区面板（第 11 站） ────────────────────────────────────
+
+function setHint(id, text, cls) {
+  const hint = $(id);
+  if (!hint) return;
+  hint.textContent = text || '';
+  hint.className = 'hint' + (cls ? ' ' + cls : '');
+}
+
+function renderWorkspaces() {
+  const list = $('workspaceList');
+  list.textContent = '';
+  if (!state.workspaces.length) {
+    list.appendChild(el('div', 'empty', '还没有工作区，使用下方表单创建'));
+    return;
+  }
+  state.workspaces.forEach((ws, index) => {
+    const card = el('div', 'card');
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', ws.name));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta', ws.path));
+    const actions = el('div', 'card-actions');
+    const up = el('button', 'btn-cancel', '上移');
+    up.disabled = index === 0;
+    up.addEventListener('click', () => moveWorkspace(index, -1));
+    actions.appendChild(up);
+    const down = el('button', 'btn-cancel', '下移');
+    down.disabled = index === state.workspaces.length - 1;
+    down.addEventListener('click', () => moveWorkspace(index, 1));
+    actions.appendChild(down);
+    const useBtn = el('button', 'btn-allow', '填入终端 cwd');
+    useBtn.addEventListener('click', () => { $('terminalCwd').value = ws.path; switchTab('terminal'); });
+    actions.appendChild(useBtn);
+    const del = el('button', 'btn-deny', '删除');
+    del.addEventListener('click', () => deleteWorkspace(ws.name));
+    actions.appendChild(del);
+    card.appendChild(actions);
+    list.appendChild(card);
+  });
+}
+
+async function refreshWorkspaces() {
+  try {
+    const list = await getJson('/api/agent/workspaces');
+    state.workspaces = list || [];
+    renderWorkspaces();
+  } catch (err) {
+    setHint('workspaceHint', '加载工作区失败：' + err.message, 'error');
+  }
+}
+
+async function createWorkspace(ev) {
+  ev.preventDefault();
+  const payload = { name: $('workspaceName').value.trim() };
+  const path = $('workspacePath').value.trim();
+  if (path) payload.path = path;
+  $('saveWorkspaceBtn').disabled = true;
+  try {
+    const list = await postJson('/api/agent/workspaces', payload);
+    state.workspaces = list || [];
+    renderWorkspaces();
+    setHint('workspaceHint', '已创建/刷新工作区列表', 'ok');
+  } catch (err) {
+    setHint('workspaceHint', '创建失败：' + err.message, 'error');
+  } finally {
+    $('saveWorkspaceBtn').disabled = false;
+  }
+}
+
+async function moveWorkspace(index, delta) {
+  const names = state.workspaces.map((w) => w.name);
+  const target = index + delta;
+  if (target < 0 || target >= names.length) return;
+  [names[index], names[target]] = [names[target], names[index]];
+  try {
+    const res = await fetch('/api/agent/workspaces/order', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ order: names }),
+    });
+    const body = await res.json();
+    if (body.code !== '00000') throw new Error(body.info || '排序失败');
+    state.workspaces = body.data || [];
+    renderWorkspaces();
+  } catch (err) {
+    setHint('workspaceHint', '排序失败：' + err.message, 'error');
+  }
+}
+
+async function deleteWorkspace(name) {
+  if (!window.confirm('确认删除工作区 ' + name + '（会删除其目录）？')) return;
+  try {
+    const list = await deleteJson('/api/agent/workspaces/' + encodeURIComponent(name));
+    state.workspaces = list || [];
+    renderWorkspaces();
+    setHint('workspaceHint', '已删除工作区 ' + name, 'ok');
+  } catch (err) {
+    setHint('workspaceHint', '删除失败：' + err.message, 'error');
+  }
+}
+
+// ── 终端与后台 Job 面板（第 11 站） ───────────────────────────
+
+function renderTerminals() {
+  const list = $('terminalList');
+  list.textContent = '';
+  if (!state.terminals.length) {
+    list.appendChild(el('div', 'empty', '还没有终端会话'));
+    return;
+  }
+  for (const item of state.terminals) {
+    const card = el('div', 'card');
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', item.name || 'terminal'));
+    title.appendChild(el('span', 'model-id', item.sessionId));
+    title.appendChild(el('span', 'status-pill', item.status));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta',
+      'cwd: ' + (item.cwd || '-') + ' · outputChars: ' + item.outputChars
+      + (item.exitCode != null ? ' · exitCode: ' + item.exitCode : '')));
+    if (item.lastMessage) card.appendChild(el('div', 'card-meta', '最近输出：' + item.lastMessage.slice(-160)));
+    const actions = el('div', 'card-actions');
+    const pick = el('button', 'btn-allow', '选中');
+    pick.addEventListener('click', () => {
+      $('terminalSessionId').value = item.sessionId;
+      setHint('terminalHint', '已选中会话 ' + item.sessionId);
+    });
+    actions.appendChild(pick);
+    const closeBtn = el('button', 'btn-deny', '关闭');
+    closeBtn.addEventListener('click', () => closeTerminal(item.sessionId));
+    actions.appendChild(closeBtn);
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function refreshTerminals() {
+  try {
+    const list = await getJson('/api/harness/terminal/sessions');
+    state.terminals = list || [];
+    renderTerminals();
+  } catch (err) {
+    setHint('terminalHint', '加载终端失败：' + err.message, 'error');
+  }
+}
+
+async function openTerminal(ev) {
+  ev.preventDefault();
+  const payload = {};
+  const name = $('terminalName').value.trim();
+  const cwd = $('terminalCwd').value.trim();
+  if (name) payload.name = name;
+  if (cwd) payload.cwd = cwd;
+  $('openTerminalBtn').disabled = true;
+  try {
+    const snap = await postJson('/api/harness/terminal/sessions', payload);
+    $('terminalSessionId').value = snap.sessionId;
+    setHint('terminalHint', '已打开终端会话 ' + snap.sessionId + '（cwd=' + snap.cwd + '）', 'ok');
+    await refreshTerminals();
+  } catch (err) {
+    setHint('terminalHint', '打开失败：' + err.message, 'error');
+  } finally {
+    $('openTerminalBtn').disabled = false;
+  }
+}
+
+function currentTerminalSessionId() {
+  const id = $('terminalSessionId').value.trim();
+  if (!id) throw new Error('请先选择或打开一个终端会话');
+  return id;
+}
+
+async function sendTerminal(ev) {
+  if (ev) ev.preventDefault();
+  try {
+    const id = currentTerminalSessionId();
+    const command = $('terminalCommand').value;
+    if (!command.trim()) throw new Error('请输入命令');
+    const res = await postJson('/api/harness/terminal/sessions/' + encodeURIComponent(id) + '/send',
+      { command });
+    $('terminalOutput').textContent =
+      '[' + res.status + '] completed=' + res.completed + ' durationMs=' + res.durationMs + '\n' + (res.output || '');
+    await refreshTerminals();
+  } catch (err) {
+    setHint('terminalHint', '发送失败：' + err.message, 'error');
+  }
+}
+
+async function readTerminal() {
+  try {
+    const id = currentTerminalSessionId();
+    const res = await getJson('/api/harness/terminal/sessions/' + encodeURIComponent(id) + '/read?maxChars=8000');
+    $('terminalOutput').textContent = '[' + res.status + '] truncated=' + res.truncated + '\n' + (res.content || '');
+  } catch (err) {
+    setHint('terminalHint', '读取失败：' + err.message, 'error');
+  }
+}
+
+async function closeTerminal(sessionId) {
+  const id = sessionId || $('terminalSessionId').value.trim();
+  if (!id) {
+    setHint('terminalHint', '请先选择会话', 'error');
+    return;
+  }
+  try {
+    const snap = await postJson('/api/harness/terminal/sessions/' + encodeURIComponent(id) + '/close');
+    setHint('terminalHint', '已关闭终端会话 ' + snap.sessionId, 'ok');
+    await refreshTerminals();
+  } catch (err) {
+    setHint('terminalHint', '关闭失败：' + err.message, 'error');
+  }
+}
+
+function renderJobs() {
+  const list = $('jobList');
+  list.textContent = '';
+  if (!state.jobs.length) {
+    list.appendChild(el('div', 'empty', '暂无后台任务'));
+    return;
+  }
+  for (const job of state.jobs) {
+    const card = el('div', 'card' + (job.status === 'RUNNING' ? ' pending' : ''));
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', job.label || job.id));
+    title.appendChild(el('span', 'model-id', job.id));
+    title.appendChild(el('span', 'status-pill status-' + job.status, job.status));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta',
+      'kind: ' + job.kind + ' · session: ' + (job.ownerSessionId || '-')
+      + (job.detail ? ' · ' + job.detail : '')));
+    const actions = el('div', 'card-actions');
+    const view = el('button', 'btn-cancel', '看输出');
+    view.addEventListener('click', () => {
+      const out = job.output || '';
+      $('jobOutput').textContent = '[' + job.status + '] ' + (job.detail || '') + '\n' + out.slice(0, 8000);
+    });
+    actions.appendChild(view);
+    if (job.status === 'RUNNING') {
+      const kill = el('button', 'btn-deny', '终止');
+      kill.addEventListener('click', () => killJob(job.id));
+      actions.appendChild(kill);
+    }
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function refreshJobs() {
+  try {
+    const list = await getJson('/api/harness/jobs');
+    state.jobs = list || [];
+    renderJobs();
+  } catch (err) {
+    // 面板未激活或服务暂不可用：忽略
+  }
+}
+
+async function killJob(jobId) {
+  try {
+    await postJson('/api/harness/jobs/' + encodeURIComponent(jobId) + '/kill');
+    await refreshJobs();
+  } catch (err) {
+    $('jobOutput').textContent = '终止失败：' + err.message;
+  }
+}
+
 // ── 初始化 ───────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -789,10 +1061,25 @@ document.addEventListener('DOMContentLoaded', () => {
   $('modelPreset').addEventListener('change', (ev) => applyPreset(ev.target.value));
   $('modelForm').addEventListener('submit', saveModel);
   $('discoverModelsBtn').addEventListener('click', discoverModels);
+  $('refreshWorkspacesBtn').addEventListener('click', refreshWorkspaces);
+  $('workspaceForm').addEventListener('submit', createWorkspace);
+  $('refreshTerminalBtn').addEventListener('click', refreshTerminals);
+  $('terminalOpenForm').addEventListener('submit', openTerminal);
+  $('terminalCommandForm').addEventListener('submit', sendTerminal);
+  $('readTerminalBtn').addEventListener('click', readTerminal);
+  $('closeTerminalBtn').addEventListener('click', () => closeTerminal(null));
+  $('refreshJobsBtn').addEventListener('click', refreshJobs);
   $('taskForm').addEventListener('submit', submitTask);
 
   refreshApprovals();
   refreshSessions();
   refreshModels();
   setInterval(refreshApprovals, 2500);
+  setInterval(() => {
+    const panel = $('panel-terminal');
+    if (panel && panel.classList.contains('active')) {
+      refreshJobs();
+      refreshTerminals();
+    }
+  }, 2500);
 });

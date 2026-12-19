@@ -182,6 +182,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .hint.ok { color: var(--ok); }
 .model-active-badge { background: var(--ok-soft); color: var(--ok); }
 .model-disabled-badge { background: #eef0f3; color: var(--muted); }
+.model-id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.terminal-output { min-height: 50px; max-height: 220px; overflow: auto; display: block; }
 
 /* ── 会话面板 ── */
 .session-item { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; }

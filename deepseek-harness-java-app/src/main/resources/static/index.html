@@ -43,6 +43,8 @@
       <button class="tab active" data-tab="approvals">审批 <span class="badge" id="approvalBadge" hidden>0</span></button>
       <button class="tab" data-tab="tasks">任务</button>
       <button class="tab" data-tab="models">模型</button>
+      <button class="tab" data-tab="workspaces">工作区</button>
+      <button class="tab" data-tab="terminal">终端</button>
       <button class="tab" data-tab="sessions">会话</button>
     </nav>
 
@@ -123,6 +125,74 @@
           </div>
           <div class="hint" id="modelFormHint"></div>
         </form>
+      </div>
+    </div>
+
+    <!-- 工作区面板（第 11 站） -->
+    <div class="panel" id="panel-workspaces">
+      <div class="sub-tabs">
+        <span class="hint inline">GET /api/agent/workspaces</span>
+        <button class="ghost" id="refreshWorkspacesBtn">刷新</button>
+      </div>
+      <div id="workspaceList" class="list"></div>
+      <div class="model-form-wrap">
+        <div class="card-title">新增工作区</div>
+        <form id="workspaceForm" class="form">
+          <div class="form-row">
+            <label>name <input id="workspaceName" required placeholder="如 learn-10"></label>
+            <label>path（可空，默认 workspace root 下同名目录）<input id="workspacePath" placeholder="/tmp/learn-10"></label>
+          </div>
+          <div class="card-actions">
+            <button type="submit" id="saveWorkspaceBtn">创建工作区</button>
+          </div>
+          <div class="hint" id="workspaceHint"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 终端与后台 Job 面板（第 11 站） -->
+    <div class="panel" id="panel-terminal">
+      <div class="sub-tabs">
+        <span class="hint inline">GET /api/harness/terminal/sessions</span>
+        <button class="ghost" id="refreshTerminalBtn">刷新</button>
+      </div>
+      <div id="terminalList" class="list"></div>
+
+      <div class="model-form-wrap">
+        <div class="card-title">打开终端会话</div>
+        <form id="terminalOpenForm" class="form">
+          <div class="form-row">
+            <label>name <input id="terminalName" placeholder="默认 terminal"></label>
+            <label>cwd（必须是工作区内目录）<input id="terminalCwd" placeholder="/tmp/learn-10"></label>
+          </div>
+          <div class="card-actions">
+            <button type="submit" id="openTerminalBtn">打开终端</button>
+          </div>
+          <div class="hint" id="terminalHint"></div>
+        </form>
+      </div>
+
+      <div class="model-form-wrap">
+        <div class="card-title">发送命令 / 读取输出</div>
+        <form id="terminalCommandForm" class="form">
+          <label>sessionId <input id="terminalSessionId" placeholder="点击会话卡片选择"></label>
+          <label>command <input id="terminalCommand" placeholder="如 pwd"></label>
+          <div class="card-actions">
+            <button type="submit" id="sendTerminalBtn">发送</button>
+            <button type="button" class="ghost" id="readTerminalBtn">读取输出</button>
+            <button type="button" class="ghost" id="closeTerminalBtn">关闭会话</button>
+          </div>
+          <pre id="terminalOutput" class="card-body terminal-output"></pre>
+        </form>
+      </div>
+
+      <div class="model-form-wrap">
+        <div class="sub-tabs">
+          <span class="hint inline">后台 Job（GET /api/harness/jobs）</span>
+          <button class="ghost" id="refreshJobsBtn">刷新</button>
+        </div>
+        <div id="jobList" class="list"></div>
+        <pre id="jobOutput" class="card-body terminal-output"></pre>
       </div>
     </div>
 

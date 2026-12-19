@@ -2,8 +2,15 @@ package cn.xiaofuge.deepseek.harness.domain.agent.service;
 
 import cn.xiaofuge.deepseek.harness.domain.agent.model.entity.AgentRun;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
+import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.jobs.model.valobj.JobSnapshot;
+import cn.xiaofuge.deepseek.harness.domain.jobs.model.valobj.JobStatus;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionEvent;
 import cn.xiaofuge.deepseek.harness.domain.session.event.model.entity.SessionLog;
+import cn.xiaofuge.deepseek.harness.domain.terminal.adapter.port.ITerminalPort;
+import cn.xiaofuge.deepseek.harness.domain.terminal.model.valobj.TerminalReadResultVO;
+import cn.xiaofuge.deepseek.harness.domain.terminal.model.valobj.TerminalSendResultVO;
+import cn.xiaofuge.deepseek.harness.domain.terminal.model.valobj.TerminalSessionSnapshotVO;
 import cn.xiaofuge.deepseek.harness.domain.tool.adapter.ToolRegistry;
 import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
 import cn.xiaofuge.deepseek.harness.domain.tool.sandbox.SandboxMode;
@@ -17,6 +24,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -58,6 +66,13 @@ public class AgentRunRegistry {
     /** 会话默认沙箱模式。 */
     private final SandboxMode sandboxMode;
 
+    /** 终端会话端口（第 11 站，可为空：单测不启用终端工具）。 */
+    private final ITerminalPort terminalPort;
+    /** 后台任务注册表（第 11 站，可为空）。 */
+    private final IJobRegistryService jobRegistryService;
+    /** 每个会话通过工具打开的终端会话 id，用于取消/结束时回收。 */
+    private final Map<String, Set<String>> sessionTerminals = new ConcurrentHashMap<>();
+
     /** 会话级工具装配复用同一套目录逻辑，避免两处各写一遍注册清单。 */
     private final AgentToolCatalog toolCatalog = new AgentToolCatalog();
 
@@ -74,11 +89,23 @@ public class AgentRunRegistry {
                             RuntimeApprovalBroker approvalBroker,
                             HookService hookService,
                             SandboxMode sandboxMode) {
+        this(sharedRegistry, permissionMatrix, approvalBroker, hookService, sandboxMode, null, null);
+    }
+
+    public AgentRunRegistry(ToolRegistry sharedRegistry,
+                            PermissionMatrix permissionMatrix,
+                            RuntimeApprovalBroker approvalBroker,
+                            HookService hookService,
+                            SandboxMode sandboxMode,
+                            ITerminalPort terminalPort,
+                            IJobRegistryService jobRegistryService) {
         this.sharedRegistry = sharedRegistry;
         this.permissionMatrix = permissionMatrix == null ? PermissionMatrix.empty() : permissionMatrix;
         this.approvalBroker = approvalBroker;
         this.hookService = hookService;
         this.sandboxMode = sandboxMode == null ? SandboxMode.WORKSPACE_WRITE : sandboxMode;
+        this.terminalPort = terminalPort;
+        this.jobRegistryService = jobRegistryService;
     }
 
     /**
@@ -109,15 +136,13 @@ public class AgentRunRegistry {
             return Optional.empty();
         }
         Path cwd = normalized(newCwd);
-        ToolRegistry registry = buildRegistry(cwd);
+        ToolRegistry registry = buildRegistry(cwd, run.sessionId());
         run.rebind(cwd, registry, newExecutor(registry, run.sessionLog(), run.approvalGate()));
         return Optional.of(run);
     }
 
     /**
-     * 取消：本轮正在跑的话，把它标记回 IDLE。
-     *
-     * <p>不做线程中断——第 04 站循环是同步跑完的，真正的可取消要等第 08 站。</p>
+     * 取消：本轮正在跑的话，把它标记回 IDLE；同时关闭该会话打开的终端并终止仍在跑的后台任务。
      */
     public boolean cancel(String agentId) {
         AgentRun run = runs.get(agentId);
@@ -125,7 +150,28 @@ public class AgentRunRegistry {
             return false;
         }
         run.backToIdle();
+        cleanupSessionResources(run.sessionId());
         return true;
+    }
+
+    private void cleanupSessionResources(String sessionId) {
+        Set<String> terminalIds = sessionTerminals.remove(sessionId);
+        if (terminalIds != null && terminalPort != null) {
+            for (String terminalId : List.copyOf(terminalIds)) {
+                try {
+                    terminalPort.close(terminalId);
+                } catch (RuntimeException ignored) {
+                    // 终端可能已提前退出，清理失败不阻塞取消流程
+                }
+            }
+        }
+        if (jobRegistryService != null && sessionId != null) {
+            for (JobSnapshot job : jobRegistryService.list(sessionId)) {
+                if (job.status() == JobStatus.RUNNING) {
+                    jobRegistryService.cancel(job.id(), sessionId, "agent cancelled");
+                }
+            }
+        }
     }
 
     /** 从已持久化的事件重建一个实例（第 07 站会话恢复的入口，现在先把形状定下来）。 */
@@ -133,7 +179,7 @@ public class AgentRunRegistry {
         SessionLog log = new SessionLog(sessionId);
         log.restore(events);
         Path resolved = normalized(cwd);
-        ToolRegistry registry = buildRegistry(resolved);
+        ToolRegistry registry = buildRegistry(resolved, sessionId);
         RuntimeApprovalGate gate = buildGate(sessionId);
         AgentRun run = new AgentRun(agentId, sessionId, log, resolved, registry,
                 newExecutor(registry, log, gate));
@@ -145,8 +191,8 @@ public class AgentRunRegistry {
     }
 
     private AgentRun create(String agentId, Path cwd) {
-        ToolRegistry registry = buildRegistry(cwd);
         SessionLog sessionLog = new SessionLog(UUID.randomUUID().toString());
+        ToolRegistry registry = buildRegistry(cwd, sessionLog.sessionId());
         RuntimeApprovalGate gate = buildGate(sessionLog.sessionId());
         AgentRun run = new AgentRun(agentId, sessionLog.sessionId(), sessionLog, cwd, registry,
                 newExecutor(registry, sessionLog, gate));
@@ -190,8 +236,50 @@ public class AgentRunRegistry {
      * <p>工具实例不能共享：它们绑定了 cwd 和沙箱模式，是有状态的。两个不同工作区的会话
      * 共用一个 FsWriteTool，文件会写到同一个地方——这种 bug 极难查，因为两边代码都对。</p>
      */
-    private ToolRegistry buildRegistry(Path cwd) {
-        return toolCatalog.createRegistry(cwd, sharedRegistry, sandboxMode);
+    private ToolRegistry buildRegistry(Path cwd, String sessionId) {
+        return toolCatalog.createRegistry(cwd, sharedRegistry, sandboxMode,
+                sessionId, trackingTerminalPort(sessionId), jobRegistryService);
+    }
+
+    /** 包一层端口：记录每个会话打开过哪些终端，取消时按会话统一回收。 */
+    private ITerminalPort trackingTerminalPort(String sessionId) {
+        ITerminalPort delegate = terminalPort;
+        if (delegate == null) {
+            return null;
+        }
+        return new ITerminalPort() {
+            @Override
+            public TerminalSessionSnapshotVO open(String name, String cwd) {
+                TerminalSessionSnapshotVO snapshot = delegate.open(name, cwd);
+                sessionTerminals.computeIfAbsent(sessionId, id -> ConcurrentHashMap.newKeySet())
+                        .add(snapshot.sessionId());
+                return snapshot;
+            }
+
+            @Override
+            public TerminalSendResultVO send(String sessionId0, String command, long timeoutMs) {
+                return delegate.send(sessionId0, command, timeoutMs);
+            }
+
+            @Override
+            public TerminalReadResultVO read(String sessionId0, int maxChars) {
+                return delegate.read(sessionId0, maxChars);
+            }
+
+            @Override
+            public TerminalSessionSnapshotVO close(String sessionId0) {
+                Set<String> ids = sessionTerminals.get(sessionId);
+                if (ids != null) {
+                    ids.remove(sessionId0);
+                }
+                return delegate.close(sessionId0);
+            }
+
+            @Override
+            public List<TerminalSessionSnapshotVO> list() {
+                return delegate.list();
+            }
+        };
     }
 
     private static Path normalized(Path cwd) {

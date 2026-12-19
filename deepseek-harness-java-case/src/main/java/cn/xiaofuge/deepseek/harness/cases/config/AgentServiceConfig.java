@@ -10,6 +10,9 @@ import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.Conversation
 import cn.xiaofuge.deepseek.harness.domain.agent.service.compaction.LlmConversationSummarizer;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.run.RuntimeApprovalBroker;
 import cn.xiaofuge.deepseek.harness.domain.llm.adapter.port.ILlmRuntimePort;
+import cn.xiaofuge.deepseek.harness.domain.jobs.IJobRegistryService;
+import cn.xiaofuge.deepseek.harness.domain.terminal.adapter.port.ITerminalPort;
+import cn.xiaofuge.deepseek.harness.domain.terminal.service.TerminalService;
 import cn.xiaofuge.deepseek.harness.domain.session.conversation.ConversationQueryService;
 import cn.xiaofuge.deepseek.harness.domain.session.event.adapter.repository.ISessionEventStore;
 import cn.xiaofuge.deepseek.harness.domain.tool.hook.HookService;
@@ -47,9 +50,16 @@ public class AgentServiceConfig {
     public AgentRunRegistry agentRunRegistry(PermissionMatrix permissionMatrix,
                                             RuntimeApprovalBroker approvalBroker,
                                             HookService hookService,
+                                            ITerminalPort terminalPort,
+                                            IJobRegistryService jobRegistryService,
                                             @Value("${harness.sandbox.default-mode:WORKSPACE_WRITE}") String sandboxMode) {
         return new AgentRunRegistry(null, permissionMatrix, approvalBroker, hookService,
-                SandboxMode.from(sandboxMode));
+                SandboxMode.from(sandboxMode), terminalPort, jobRegistryService);
+    }
+
+    @Bean
+    public TerminalService terminalService(ITerminalPort terminalPort) {
+        return new TerminalService(terminalPort);
     }
 
     @Bean

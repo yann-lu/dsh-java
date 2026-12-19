@@ -97,6 +97,12 @@
 | `domain/channel/model/valobj/AuthScheme` / `ChannelPreset` / `ChannelPresetVO` / `ChannelPresets` + `ChannelPresetQueryService` | 同名 | same | 第 10 站：12 个内置模板（OpenAI/Gemini/Grok/DeepSeek/通义/GLM/豆包/Kimi/硅基/Anthropic/Ollama/custom）与模板查询服务；模板只做快捷填充，不落库 |
 | `domain/runtime/setting/model/entity/ModelSettingEntity` + `ModelSettingVO` + `IModelSettingRepository` / `IModelSettingQueryService` / `IModelSettingCommandService` + `ModelSettingService` | 同名 | same | 第 10 站：渠道 CRUD 与「全局唯一 active」不变量；停用/删除 active 时自动选下一个启用渠道，激活禁用渠道抛错 |
 | `domain/runtime/setting/service/AgentModelSettingResolver` + `domain/agent/model/entity/AgentOptions` | 同名 | simplified | 第 10 站：请求显式 channelCode → 数据库 active → 文件兜底；`AgentOptions` 去掉 `ApprovalModeVO`（本仓库审批模式走请求参数，另行处理） |
+| `domain/terminal/*` | 同名 | same | 第 11 站：状态/快照/结果 VO + `ITerminalPort` / 命令与查询服务接口 + `TerminalService`（零 Spring，装配在 case 配置） |
+| `domain/jobs/*` | 同名 | same | 第 11 站：`IJobRegistryService` / `IJobRegistryRepository` / `JobRecord` / `JobStart` / `JobSnapshot` / `JobStatus` / `JobOutcome` + `JobRegistryService`；终态写入幂等，取消会中断执行线程 |
+| `domain/tool/terminal/TerminalTools` | 同名 | simplified | 第 11 站：open/send/read/close/list 五个工具同步执行（本仓库 `ToolDefinition.execute(Map)`）；`Open` 额外接收会话 cwd 作为工作目录边界 |
+| `domain/tool/jobs/Job*Tool` | 同名 | simplified | 第 11 站：job_run（异步启动并限制输出 60000 字符）、job_list、job_output（回填最多 20000 字符）、job_kill；job_run 的 cwd 限制在会话 cwd 内 |
+| `domain/tool/shell/LocalShellRunner` | 同名 | simplified | 第 11 站改进：输出由独立线程读取，超时/中断时强杀进程树（子进程一并销毁），保证 Job 取消真正杀掉进程 |
+| `domain/agent/service/AgentRunRegistry` + `domain/tool/service/AgentToolCatalog` | 同名 | simplified | 第 11 站：按会话装配 terminal_*/job_* 工具；取消 Agent 时关闭该会话打开的终端并终止仍在运行的后台任务 |
 
 ## 5. api 模块
 
@@ -105,6 +111,8 @@
 | `api/stream/IAgentStreamApi` | 同名 | same | 契约：`SseEmitter sendMessageStreaming(request)`；trigger 依赖接口，实现留在 `trigger.service.stream` |
 | `api/dto/PendingApprovalDTO` | `PendingApprovalResponseDTO` | simplified | 第 06 站：待办视图（审批 id/session/工具/摘要/参数/时间） |
 | `api/dto/SaveModelSettingRequestDTO` / `ActivateModelSettingRequestDTO` / `DeleteModelSettingRequestDTO` / `ModelSettingResponseDTO` / `ChannelPresetResponseDTO` / `DiscoverModelsRequestDTO` | 同名 | same | 第 10 站：模型设置与渠道模板的协议 DTO |
+| `api/dto/CreateWorkspaceRequestDTO` / `RenameWorkspaceRequestDTO` / `ReorderWorkspaceRequestDTO` / `WorkspaceEntryResponseDTO` | 同名 | simplified | 第 11 站：`CreateWorkspaceRequestDTO` 增加可选的 `path` 字段（支持把已存在目录注册为工作区）；其余字段一致 |
+| `api/dto/Terminal*RequestDTO` / `Terminal*ResponseDTO` | 同名 | same | 第 11 站：终端 DTO；`TerminalSendRequestDTO.command` 用 `@JsonAlias("input")` 兼容课程验收 curl 的 input 字段 |
 
 ## 6. case 模块
 
@@ -143,6 +151,8 @@
 | `infrastructure/adapter/llm/LlmAdapterFactory` + `ProtocolRoutingAdapter` | 同名 | same | 第 10 站：openai/ollama → `OpenAiCompatibleAdapter`，anthropic → `AnthropicAdapter`；委托适配器按请求携带的 protocol 动态选择，并补齐缺省 baseUrl/apiKey/protocol |
 | `infrastructure/adapter/llm/UpstreamModelSyncService` | 同名 | same | 第 10 站：openai/anthropic 走 `GET {base}/models`，ollama 走 `GET {base}/api/tags`（兼容误填 /v1）；失败抛错由调用方提示，不覆盖已有配置 |
 | `infrastructure/adapter/llm/InMemoryLlmRuntimePort`（重试部分） | 同名 | simplified | 第 10 站前已有 retry + fallbackFactory 骨架；第 10 站补测试覆盖：未转发任何 chunk 时可重试并发出 `StreamChunk.Retry`，预算耗尽标注重试次数，已转发内容不重试，未注册 provider 经 fallbackFactory 动态创建 |
+| `infrastructure/adapter/terminal/LocalTerminalPort` | 同名 | simplified | 第 11 站：常驻 shell + 输出缓冲区（上限 60000 字符）+ 命令完成标记（内部 marker 用完即从缓冲区移除）实现 send 等待与 read 尾部读取；非 PTY（无作业控制/彩色提示符） |
+| `infrastructure/adapter/jobs/InMemoryJobRegistryRepository` | 同名 | same | 第 11 站：内存 Map 存储任务记录，重启即丢 |
 
 ## 8. trigger 模块
 
@@ -157,6 +167,10 @@
 | `trigger/http/TaskApprovalController` | `HarnessApprovalCommandController` | simplified | 第 08 站：`POST /api/harness/approvals/{sessionId}/approve` |
 | `trigger/http/HarnessModelSettingController` | `HarnessModelSettingQueryController` + `HarnessModelSettingCommandController` + `HarnessModelDiscoveryController` | simplified | 第 10 站：合并为 `/api/harness/settings/models` 的 GET/POST、`/active`、`/{channelCode}` DELETE、`/discover`；砍掉 API 门面转发层；发现接口直调 `UpstreamModelSyncService` |
 | `trigger/http/HarnessChannelPresetController` | `HarnessChannelPresetController` | simplified | 第 10 站：`GET /api/harness/channels/presets`；经 `ModelSettingUseCase` 调模板查询服务 |
+| `trigger/service/workspace/WorkspaceRegistryService` | 同名 | simplified | 第 11 站：工作区 CRUD/排序/目录浏览 + `validateCwd` 越界校验（规范化 + `toRealPath` 防符号链接逃逸）；额外把用户指定路径的工作区持久化到 root 下的 `.workspaces.tsv` |
+| `trigger/http/WorkspaceQueryController` + `WorkspaceCommandController` | 同名 | simplified | 第 11 站：`GET/POST/PATCH/DELETE /api/agent/workspaces*`、`PUT /api/agent/workspaces/order`、`GET /api/agent/workspaces/list`；砍掉 API 门面层 |
+| `trigger/http/TerminalCommandController` + `TerminalQueryController` | 同名 | simplified | 第 11 站：`/api/harness/terminal/sessions` 打开/列表、`/{id}/send`、`/{id}/read`、`/{id}/close`；open 时用 `WorkspaceRegistryService.validateCwd` 拒绝工作区外的 cwd |
+| `trigger/http/HarnessJobController` | 原版无独立 Job REST 控制器 | deviation | 第 11 站新增：`GET /api/harness/jobs`、`GET /api/harness/jobs/{id}`、`POST /api/harness/jobs/{id}/kill`，供控制台面板展示/终止后台任务 |
 | （其余待后续站逐个登记） | | | |
 
 ## 9. app 模块
@@ -165,7 +179,7 @@
 | --- | --- | --- | --- |
 | `app/.../app/Application.java` | 同名 | same | 从 0 手写（G1.1）：全包扫描 + @MapperScan |
 | `app/.../app/StartupInfoRunner.java` | 同名 | simplified | ApplicationRunner 打印端口/profile/脱敏数据源（G1.3 教练代笔，teach-back 通过） |
-| `app/.../resources/static/index.html` + `app.js` + `app.css` | 同名 | simplified | 第 09 站：对话/审批/任务/会话四个功能区；旧 `sse.html`/`debug.html` 保留；第 10 站新增「模型」面板（渠道列表/模板填充/保存/激活/删除/发现模型） |
+| `app/.../resources/static/index.html` + `app.js` + `app.css` | 同名 | simplified | 第 09 站：对话/审批/任务/会话四个功能区；旧 `sse.html`/`debug.html` 保留；第 10 站新增「模型」面板（渠道列表/模板填充/保存/激活/删除/发现模型） |；第 11 站新增「工作区」与「终端」面板（工作区增删/排序/填入终端 cwd，终端打开/发送/读取/关闭 + 后台 Job 列表/看输出/终止） |
 
 ---
 
@@ -185,6 +199,10 @@
 | 模型设置不建 API 门面接口（`IHarnessModelSetting*Api`）与单节点 Pipeline | 原版 Controller → Api 门面 → CaseImpl → 策略树节点 | 第 10 站沿用本站 06–09 站的简化风格：Controller → UseCase → 领域服务直连；行为与路径一致 | 需要多入口（gRPC/CLI）时再抽门面 |
 | `AgentModelSettingResolver` 兜底渠道取 `harness.llm.deepseek.default-provider` | 原版取 `default-channel`（默认 default），兜底 provider 固定 custom | 本仓库 `harness.yml` 现有 key 是 `default-provider`，且已验证 provider 路由可从该值取得；兜底时 channel/provider 同取该值 | 保留现有配置 key，避免破坏前序站 |
 | `AgentOptions` 不含 `ApprovalModeVO` | 含 | 本仓库审批模式由请求 `approvalMode` 单独处理，不进模型渠道解析结果 | 保持 |
+| 工作区创建支持可选 `path` | 原版 `CreateWorkspaceRequestDTO` 只有 `name`（固定在 workspace root 下建目录） | 课程验收示例会传 `{"name":"learn-10","path":"/tmp/learn-10"}`；额外路径工作区持久化到 `.workspaces.tsv` | 保留 |
+| 终端工具 cwd 边界取会话 cwd | 原版工具只传 `ITerminalPort`，没有额外边界参数 | 领域工具无法依赖 trigger 层的工作区注册表；用会话 cwd 作为终端/Job 工作目录边界，HTTP 入口则用 `WorkspaceRegistryService.validateCwd` 对齐工作区 | 保留 |
+| `TerminalSendRequestDTO` 接受 `input` 别名 | 原版字段 `command` | 兼容课程验收 curl 的 `{"input":"pwd\n"}` 写法 | 保留 |
+| 终端读取只返回尾部片段，未做增量游标 | 原版同样只返回尾部 maxChars | 课程常见坑提到的增量游标未做；当前从缓冲区尾部按 maxChars 截取 | 需要时在 `TerminalReadResultVO` 加游标 |
 
 ---
 
@@ -206,3 +224,4 @@
 | 08 | 状态流转 | 单句 `UPDATE ... WHERE status = from` CAS + 小事务，模型调用在事务外 | 原版状态机完整但事务边界靠调用方约定 | 把「状态机约束 + 并发唯一推进 + 幂等基础」压进一条 SQL；`HarnessStatus.canTransitionTo` 只做可读规则与单测断言 |
 | 08 | 任务执行 | `AgentTaskExecutionPort` 复用完整 Agent 链路（agentId = sessionId） | 原版 `HarnessExecutionService` 直接调模型端口，不走 ReAct | 复用 ReAct/工具/落库，任务对话可直接用第 07 站控制台查询 |
 | 10 | 渠道切换 | 解析在 `AgentModelSettingResolver`（规则 + 现状查询），模板拼装留在 `LlmRequestTemplateProvider`，运行时由 `ProtocolRoutingAdapter` 读请求里的 protocol 选适配器 | 原版在 AgentResolveNode 里构建 AgentOptions，再经 adapter 层协议路由 | 把「选哪个渠道」与「渠道怎么连」拆开：渠道选择零 Spring、可单测；协议选择留在基础设施并靠 fallbackFactory 承接任意新 provider，新增渠道不需要改配置类 |
+| 11 | 后台任务取消与进程清理 | `JobRegistryService.cancel` 先写 KILLED 终态并 `Future.cancel(true)`，由 `JobRecord.complete` 的幂等守卫防止工作线程覆盖终态；`LocalShellRunner` 中断时强杀进程树 | 原版 cancel 仅写记录（进程可能仍在跑） | 取消要真正落到进程：只改状态不杀进程，会留下孤儿进程和占满的输出缓冲 |
