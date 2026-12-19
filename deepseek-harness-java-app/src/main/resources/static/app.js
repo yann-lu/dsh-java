@@ -32,6 +32,9 @@ const state = {
   extensions: null,
   abortController: null,
   lastStreamAt: 0,
+  humans: [],
+  rooms: [],
+  activeRoomId: null,
 };
 
 // ── 通用小工具 ───────────────────────────────────────────────
@@ -378,6 +381,7 @@ function switchTab(tab) {
   if (tab === 'terminal') { refreshTerminals(); refreshJobs(); }
   if (tab === 'planning') refreshSchedules();
   if (tab === 'plugins') { refreshPlugins(); refreshExtensions(); }
+  if (tab === 'collab') refreshCollab();
 }
 
 function switchSubTab(sub) {
@@ -1451,6 +1455,209 @@ async function removeMcp(name) {
   }
 }
 
+// ── 协作面板（第 16 站） ─────────────────────────────────────
+
+function renderHumans() {
+  const list = $('humanList');
+  list.textContent = '';
+  if (!state.humans.length) {
+    list.appendChild(el('div', 'empty', '还没有数字人'));
+    return;
+  }
+  for (const human of state.humans) {
+    const card = el('div', 'card');
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', human.displayName || human.id));
+    title.appendChild(el('span', 'model-id', human.id));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta', (human.purpose || '') +
+      (human.endpoint ? ' · endpoint: ' + human.endpoint.type + ' ' + (human.endpoint.baseUrl || '') : '')));
+    list.appendChild(card);
+  }
+}
+
+function renderRooms() {
+  const list = $('roomList');
+  list.textContent = '';
+  if (!state.rooms.length) {
+    list.appendChild(el('div', 'empty', '还没有协作房间'));
+    return;
+  }
+  for (const room of state.rooms) {
+    const card = el('div', 'card' + (room.id === state.activeRoomId ? ' pending' : ''));
+    const title = el('div', 'card-title');
+    title.appendChild(el('span', '', room.title || room.id));
+    title.appendChild(el('span', 'model-id', room.id));
+    title.appendChild(el('span', 'status-pill', room.runState || 'idle'));
+    card.appendChild(title);
+    card.appendChild(el('div', 'card-meta',
+      'objective: ' + (room.objective || '-') + ' · participants: ' + (room.participantCount || 0)));
+    card.addEventListener('click', () => loadRoomDetail(room.id));
+    list.appendChild(card);
+  }
+}
+
+function renderRoomDetail(data) {
+  const box = $('roomDetail');
+  box.textContent = '';
+  if (!data) {
+    box.appendChild(el('div', 'empty', '点击房间查看详情'));
+    return;
+  }
+  const title = el('div', 'card-title');
+  title.appendChild(el('span', '', data.title || data.id));
+  title.appendChild(el('span', 'model-id', data.id));
+  box.appendChild(title);
+  box.appendChild(el('div', 'card-meta', 'objective: ' + (data.objective || '-') +
+    ' · state: ' + (data.runState || 'idle')));
+
+  const participants = data.participants || [];
+  box.appendChild(el('div', 'card-meta', '参与者：' + (participants.length
+    ? participants.map((p) => (p.displayName || p.digitalHumanId)).join('、') : '（无）')));
+  const joinRow = el('div', 'card-actions');
+  for (const human of state.humans) {
+    if (participants.some((p) => p.digitalHumanId === human.id)) continue;
+    const btn = el('button', 'btn-allow', '加入 ' + (human.displayName || human.id));
+    btn.addEventListener('click', () => joinRoom(human.id));
+    joinRow.appendChild(btn);
+  }
+  if (joinRow.childNodes.length) box.appendChild(joinRow);
+
+  for (const task of (data.tasks || [])) {
+    const card = el('div', 'card');
+    const head = el('div', 'card-title');
+    head.appendChild(el('span', '', task.title || task.id));
+    head.appendChild(el('span', 'model-id', task.id));
+    head.appendChild(el('span', 'status-pill', task.state));
+    card.appendChild(head);
+    card.appendChild(el('div', 'card-meta', 'assignedTo: ' + (task.assignedTo || '-') +
+      (task.errorSummary ? ' · error: ' + task.errorSummary : '')));
+    box.appendChild(card);
+  }
+  for (const artifact of (data.artifacts || [])) {
+    box.appendChild(el('div', 'card-meta', '产物[' + artifact.id + '] ' + artifact.title + '：'));
+    box.appendChild(el('pre', 'card-body', artifact.content || ''));
+  }
+}
+
+async function refreshCollab() {
+  try {
+    const [humans, rooms] = await Promise.all([
+      getJson('/api/harness/digital-humans'),
+      getJson('/api/harness/collaboration/rooms'),
+    ]);
+    state.humans = humans || [];
+    state.rooms = rooms || [];
+    renderHumans();
+    renderRooms();
+    if (state.activeRoomId) await loadRoomDetail(state.activeRoomId);
+    else renderRoomDetail(null);
+  } catch (err) {
+    setHint('roomHint', '加载协作数据失败：' + err.message, 'error');
+  }
+}
+
+async function createHuman(ev) {
+  ev.preventDefault();
+  const payload = {
+    displayName: $('humanName').value.trim(),
+    purpose: $('humanPurpose').value.trim() || undefined,
+    endpointType: $('humanEndpointType').value,
+    baseUrl: $('humanBaseUrl').value.trim() || undefined,
+    token: $('humanToken').value.trim() || undefined,
+    endpoint: {
+      type: $('humanEndpointType').value,
+      baseUrl: $('humanBaseUrl').value.trim() || undefined,
+    },
+  };
+  try {
+    const saved = await postJson('/api/harness/digital-humans', payload);
+    setHint('humanHint', '已创建数字人 ' + saved.id, 'ok');
+    await refreshCollab();
+  } catch (err) {
+    setHint('humanHint', '创建失败：' + err.message, 'error');
+  }
+}
+
+async function createRoom(ev) {
+  ev.preventDefault();
+  try {
+    const saved = await postJson('/api/harness/collaboration/rooms', {
+      workspaceId: 'default',
+      title: $('roomTitle').value.trim(),
+      objective: $('roomObjective').value.trim() || undefined,
+    });
+    state.activeRoomId = saved.id;
+    setHint('roomHint', '已创建房间 ' + saved.id, 'ok');
+    await refreshCollab();
+    await loadRoomDetail(saved.id);
+  } catch (err) {
+    setHint('roomHint', '创建房间失败：' + err.message, 'error');
+  }
+}
+
+async function joinRoom(digitalHumanId) {
+  if (!state.activeRoomId) return;
+  try {
+    await postJson('/api/harness/collaboration/rooms/' + encodeURIComponent(state.activeRoomId) + '/participants',
+      { digitalHumanId });
+    await loadRoomDetail(state.activeRoomId);
+  } catch (err) {
+    setHint('roomHint', '加入房间失败：' + err.message, 'error');
+  }
+}
+
+async function loadRoomDetail(roomId) {
+  state.activeRoomId = roomId;
+  renderRooms();
+  try {
+    const data = await getJson('/api/harness/collaboration/rooms/' + encodeURIComponent(roomId));
+    const events = await getJson('/api/harness/collaboration/rooms/' + encodeURIComponent(roomId) + '/events?afterSeq=0');
+    renderRoomDetail(data);
+    const box = $('roomDetail');
+    const details = el('details');
+    details.appendChild(el('summary', '', '房间事件（' + (events || []).length + ' 条）'));
+    for (const ev of (events || []).slice(-20)) {
+      details.appendChild(el('div', 'role-tag',
+        '#' + ev.seq + ' ' + ev.eventType + ' ' + JSON.stringify(ev.payload || {})));
+    }
+    box.appendChild(details);
+  } catch (err) {
+    setHint('roomHint', '加载房间失败：' + err.message, 'error');
+  }
+}
+
+async function sendRoomMessage(ev) {
+  ev.preventDefault();
+  if (!state.activeRoomId) {
+    setHint('roomMessageHint', '请先点击选择一个房间', 'error');
+    return;
+  }
+  const content = $('roomMessage').value.trim();
+  if (!content) return;
+  try {
+    await postJson('/api/harness/collaboration/rooms/' + encodeURIComponent(state.activeRoomId) + '/messages',
+      { content });
+    $('roomMessage').value = '';
+    setHint('roomMessageHint', '消息已发送，数字人处理中…', 'ok');
+    await loadRoomDetail(state.activeRoomId);
+    setTimeout(() => { if (state.activeRoomId) loadRoomDetail(state.activeRoomId); }, 800);
+    setTimeout(() => { if (state.activeRoomId) loadRoomDetail(state.activeRoomId); }, 2000);
+  } catch (err) {
+    setHint('roomMessageHint', '发送失败：' + err.message, 'error');
+  }
+}
+
+async function showAgentCard() {
+  try {
+    const res = await fetch('/.well-known/agent-card.json', { headers: { Accept: 'application/json' } });
+    const data = await res.json();
+    $('agentCardBox').textContent = JSON.stringify(data, null, 2);
+  } catch (err) {
+    $('agentCardBox').textContent = '获取 AgentCard 失败：' + err.message;
+  }
+}
+
 // ── 初始化 ───────────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1493,6 +1700,11 @@ document.addEventListener('DOMContentLoaded', () => {
   $('pluginInstallForm').addEventListener('submit', installPlugin);
   $('refreshExtensionsBtn').addEventListener('click', refreshExtensions);
   $('mcpForm').addEventListener('submit', connectMcp);
+  $('refreshCollabBtn').addEventListener('click', refreshCollab);
+  $('humanForm').addEventListener('submit', createHuman);
+  $('roomForm').addEventListener('submit', createRoom);
+  $('roomMessageForm').addEventListener('submit', sendRoomMessage);
+  $('agentCardBtn').addEventListener('click', showAgentCard);
   $('stopBtn').addEventListener('click', stopStream);
   $('taskForm').addEventListener('submit', submitTask);
 

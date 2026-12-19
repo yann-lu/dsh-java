@@ -271,3 +271,26 @@
 | Subagent 外部 CLI provider 仅做命令存在性检查 + 进程执行/超时/截断 | 原版 ACP/Codex 有协议握手 | 课程最小实现允许先用进程内 Spawn，外部 CLI 作为可选能力 | 需要时补协议适配 |
 | 控制台 Markdown 用本地 vendor 文件，未引入构建链 | 原版有完整前端工程与本地化库 | 单页原生 JS 仍保持无构建链，仅新增三个本地脚本与 CSS | 保留 |
 | 停止按钮 = 前端 abort + 取消接口 + 中断执行线程 | 原版有更完整的协同取消令牌 | 当前循环同步执行，线程中断可打断模型等待；工具内部不支持协作取消的会跑完 | 后续可加取消令牌 |
+
+---
+
+## 13. 第 16 站登记（数字人·协作·A2A，可选站）
+
+| 本仓库 | 原项目 | 状态 | 备注 |
+| --- | --- | --- | --- |
+| `infrastructure/digitalhuman/DigitalHumanService` + `DigitalHumanEntity` + `dao/po/DigitalHumanEndpointPO` + `digitalhuman/IDigitalHumanEndpointDao`/`InMemoryDigitalHumanEndpointDao` | 同名（原版 DAO 在 `infrastructure/dao` + JDBC） | simplified | 第 16 站：数字人身份 + 端点管理、discover 探测 AgentCard、health-check；身份与端点为内存存储（重启即丢）；`IDigitalHumanEndpointDao` 放在 `digitalhuman` 包避免被 MyBatis `@MapperScan` 误扫；token 不落库，仅内存凭据表引用 |
+| `infrastructure/digitalhuman/RemoteEndpointCredentialRegistry` | 同名 | same | 第 16 站：远端端点 token 内存引用表，不写日志/不回显 |
+| `infrastructure/digitalhuman/CollaborationService` | 同名 | simplified | 第 16 站：房间/参与者/任务/产物/房间事件（seq 单调递增），房间消息指派给数字人并复用 `ReactLoopAgent` 后台执行，输出落文本产物与 assistant/artifact/task 事件；内存存储，未做多轮 DAG 编排与 SSE 房间事件流 |
+| `infrastructure/digitalhuman/AggregatingRuntimeApprovalGateway` | 同名 | simplified | 第 16 站：本地 `RuntimeApprovalBroker` + 远端数字人端点 `GET /api/harness/approvals/pending` 聚合与裁决转发；控制器改为经它查询/裁决；无远端端点时等价本地 Broker |
+| `trigger/http/DigitalHumanController` / `CollaborationController` | 同名 | simplified | 第 16 站：同时映射 `/api/digital-humans`、`/api/harness/digital-humans` 与 `/api/collaboration`、`/api/harness/collaboration`；砍掉 API 门面层；未做房间参与者权限鉴权与 SSE stream |
+| `trigger/http/AgentCardController` | 同名 | simplified | 第 16 站：`/.well-known/agent-card.json`、`/.well-known/agent.json`、`/.well-known/dsh-agent-card`；配置 key 用 `harness.agent-card.*` |
+| `trigger/http/A2AController` | 同名 | simplified | 第 16 站：`/a2a` JSON-RPC（message/send、message/stream SSE、tasks/get、tasks/cancel）；内部直接调 `AgentUseCase`（agentId=contextId）；未实现 A2A 全部任务恢复/推送通知细节 |
+| `trigger/http/RuntimeApprovalController` | 同名 | simplified | 第 16 站：改为经 `AggregatingRuntimeApprovalGateway` 聚合本地与远端待审批 |
+| `app/.../static/index.html` + `app.js` | 控制台 | simplified | 第 16 站：新增「协作」面板（数字人创建/列表、房间创建/选择、加入参与者、发消息、任务/产物/事件回放、AgentCard 查看）；既有审批面板自动显示聚合后的远端待审批 |
+
+### 第 16 站偏差说明
+
+- 数字人、协作房间、房间事件均为**内存存储**（schema 中对应表未启用）；单实例可用，重启即丢。
+- 房间消息是手动模式指派：未做原版的 LLM 自动拆解多任务 planner、任务续跑/重试/改派，以及房间 SSE 推送。
+- A2A 实现覆盖 message/send、message/stream、tasks/get、tasks/cancel，任务态存内存；未覆盖 push notification 与跨实例任务恢复。
+- 房间成员鉴权简化为「只能指派房间内参与者」；远端凭据放内存注册表，不写配置明文。

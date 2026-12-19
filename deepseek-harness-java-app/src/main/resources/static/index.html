@@ -51,6 +51,7 @@
       <button class="tab" data-tab="terminal">终端</button>
       <button class="tab" data-tab="planning">规划</button>
       <button class="tab" data-tab="plugins">插件</button>
+      <button class="tab" data-tab="collab">协作</button>
       <button class="tab" data-tab="sessions">会话</button>
     </nav>
 
@@ -330,6 +331,60 @@
           <div class="hint" id="mcpHint"></div>
         </form>
         <div class="hint" id="extensionHint"></div>
+      </div>
+    </div>
+
+    <!-- 协作面板（第 16 站）：数字人 / 房间 / AgentCard -->
+    <div class="panel" id="panel-collab">
+      <div class="sub-tabs">
+        <span class="hint inline">数字人 · 协作房间 · AgentCard</span>
+        <button class="ghost" id="refreshCollabBtn">刷新</button>
+      </div>
+      <div>
+        <div class="card-title">数字人</div>
+        <form id="humanForm" class="form">
+          <div class="form-row">
+            <label>displayName <input id="humanName" placeholder="如 小助"></label>
+            <label>purpose <input id="humanPurpose" placeholder="职责说明"></label>
+          </div>
+          <label>endpoint baseUrl（可空）<input id="humanBaseUrl" placeholder="http://127.0.0.1:8095"></label>
+          <div class="form-row">
+            <label>endpointType
+              <select id="humanEndpointType">
+                <option value="local-dsh">local-dsh</option>
+                <option value="remote-dsh">remote-dsh</option>
+                <option value="a2a">a2a</option>
+              </select>
+            </label>
+            <label>token（可选，仅内存引用）<input id="humanToken" placeholder="可空"></label>
+          </div>
+          <div class="card-actions"><button type="submit" id="humanCreateBtn">创建数字人</button></div>
+          <div class="hint" id="humanHint"></div>
+        </form>
+        <div id="humanList" class="list"></div>
+      </div>
+      <div class="model-form-wrap">
+        <div class="card-title">协作房间</div>
+        <form id="roomForm" class="form">
+          <div class="form-row">
+            <label>title <input id="roomTitle" placeholder="如 发布评审"></label>
+            <label>objective <input id="roomObjective" placeholder="协作目标"></label>
+          </div>
+          <div class="card-actions"><button type="submit" id="roomCreateBtn">创建房间</button></div>
+          <div class="hint" id="roomHint"></div>
+        </form>
+        <div id="roomList" class="list" style="margin-top:8px"></div>
+        <div id="roomDetail" class="card" style="margin-top:8px"></div>
+        <form id="roomMessageForm" class="form" style="margin-top:8px">
+          <label>房间消息 <textarea id="roomMessage" rows="2" placeholder="先选择房间，再输入消息"></textarea></label>
+          <div class="card-actions"><button type="submit" id="roomSendBtn">发送消息</button></div>
+          <div class="hint" id="roomMessageHint"></div>
+        </form>
+      </div>
+      <div class="model-form-wrap">
+        <div class="card-title">Agent Card</div>
+        <div class="card-actions"><button type="button" class="ghost" id="agentCardBtn">查看 A2A AgentCard</button></div>
+        <pre id="agentCardBox" class="card-body terminal-output"></pre>
       </div>
     </div>
 

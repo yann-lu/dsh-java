@@ -42,15 +42,16 @@ import java.util.Map;
 @RequestMapping("/api/harness/approvals")
 public class RuntimeApprovalController {
 
-    private final RuntimeApprovalBroker broker;
+    private final cn.xiaofuge.deepseek.harness.infrastructure.digitalhuman.AggregatingRuntimeApprovalGateway gateway;
 
-    public RuntimeApprovalController(RuntimeApprovalBroker broker) {
-        this.broker = broker;
+    public RuntimeApprovalController(
+            cn.xiaofuge.deepseek.harness.infrastructure.digitalhuman.AggregatingRuntimeApprovalGateway gateway) {
+        this.gateway = gateway;
     }
 
     @GetMapping("/pending")
     public Response<List<PendingApprovalDTO>> listPending() {
-        List<PendingApprovalDTO> pending = broker.listPending().stream()
+        List<PendingApprovalDTO> pending = gateway.listPending().stream()
                 .map(view -> new PendingApprovalDTO(
                         view.approvalId(), view.sessionId(), view.toolName(),
                         view.displayCommand(), view.arguments(), view.createdAt()))
@@ -72,8 +73,8 @@ public class RuntimeApprovalController {
                     "verdict 必须是 ALLOW_ONCE / ALLOW_SESSION / DENY / CANCEL 之一");
         }
 
-        boolean resolvedById = broker.resolve(idOrSessionId, verdict);
-        int resolved = resolvedById ? 1 : broker.resolveSession(idOrSessionId, verdict);
+        boolean resolvedById = gateway.resolve(idOrSessionId, verdict);
+        int resolved = resolvedById ? 1 : gateway.resolveSession(idOrSessionId, verdict);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("resolved", resolved);

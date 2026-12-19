@@ -22,7 +22,7 @@
 | 13 | Java 插件 SPI | 安装 JAR → `plugin__<id>__<tool>` 可调用（控制台插件页） | [x] |
 | 14 | Node·MCP·Skills·Subagent | Node/MCP/Skill/Subagent 各跑通一个（控制台面板） | [x] |
 | 15 | 生产化与可观测性 | API Key 认证、Docker 启动、控制台收尾 | [x] |
-| 16 | 数字人·协作·A2A（可选） | 数字人房间能收发消息，AgentCard 可访问 | [ ] |
+| 16 | 数字人·协作·A2A（可选） | 数字人房间能收发消息，AgentCard 可访问 | [x] |
 
 ## 每站完成定义
 
