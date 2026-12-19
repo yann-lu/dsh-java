@@ -110,7 +110,8 @@
 | `cases/agent/AgentUseCase#sendMessageStreaming` | 同名 | same | 第 03 站定签名（request + `deltaSink` / `reasoningSink` / `toolCallSink` / `finishSink`）；第 05 站起内部改为走流式管线，节点代码与阻塞形态完全共用 |
 | `cases/agent/AgentMessageFactory` | 同名 | simplified | 第 05 站：接线点（Resolve→Intent→Dispatch→Collect），阻塞/流式共用节点，差别只在 sink 有没有实体 |
 | `cases/agent/AgentResolveNode` | 同名 | simplified | 第 05 站：取/建实例、cwd 变更重建工具、RUNNING 提前拒绝。原版还负责从事件日志恢复实例 |
-| `cases/agent/AgentIntentNode` | 同名 | same | 第 05 站：正则分类 CHAT / CODE_QUESTION / TASK_EXECUTION / CLARIFICATION |
+| `cases/agent/AgentIntentNode` | 同名 | extended | 第 05 站基础上：冲突或依赖历史时走无工具模型分类，失败降级 CLARIFICATION；阻塞和流式共用 |
+| `cases/agent/ModelIntentClassifier` | 原工程无对应类 | deviation | 本轮新增模型分类协作类，复用 LLM 端口和模板；原工程仅规则分类，后续阶段评估对齐 |
 | `cases/agent/AgentDispatchNode` | 同名 | simplified | 第 05 站：抢实例 → 写账本 → 重建历史 → 装配提示词 → 跑 ReAct；finally 放开实例。原版是投递 Inbox + kick 异步驱动 |
 | `cases/agent/AgentCollectNode` | 同名 | simplified | 第 05 站：只投影本轮、ToolCall/ToolResult 按 callId 配对、增量落库。原版用 `whenIdle().join()` 等异步回合结束 |
 | `cases/orchestration/StrategyHandler` + `AbstractStrategyRouter` | 同名 | same | 第 05 站：节点契约（null 继续 / 非 null 终止）+ `isEnd()`；基类把「下一个」固定成字段 |

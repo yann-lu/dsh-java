@@ -73,3 +73,43 @@ diff -u \
 | 13 | node-mcp-skills-subagents | ⬜ |
 | 14 | web-console-and-production | ⬜ |
 | 15 | digital-human-collaboration-a2a | ⬜ |
+
+## 独立意图分类测试接口
+
+`POST /api/harness/intent-probe` 仅用于测试，不创建会话，也不触发 Agent 工具链。
+请求字段为 `message`（必填）和 `context`（可选，只在模型分类时使用）。
+返回 `matchedActionKeyword`、`matchedQuestionKeyword`、`matchedNegationKeyword`、`matchedClarificationKeyword` 四类命中词（未命中为 `null`）、
+`route`（`RULE` 或 `MODEL`）及 `classification`（`CHAT`、`CODE_QUESTION`、`TASK_EXECUTION`、`CLARIFICATION`）。
+动作词与否定词、动作词与问答词同时出现时交模型消歧；没有明确规则命中时也交模型。
+`context` 非空时一律由模型结合近期上下文判断，响应仍保留命中的规则词；不会修改会话历史。
+模型超时、调用失败或返回无效枚举时返回统一错误码 `50000`。
+
+```bash
+curl -sS -X POST 'http://localhost:8080/api/harness/intent-probe' \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"帮我修这个问题"}'
+
+curl -sS -X POST 'http://localhost:8080/api/harness/intent-probe' \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"这个呢","context":"上轮在讨论 Java 线程池参数"}'
+```
+
+冲突与暂缓场景可直接请求：
+
+```bash
+curl -sS -X POST 'http://localhost:8080/api/harness/intent-probe' -H 'Content-Type: application/json' -d '{"message":"不要帮我修复只解释原因","context":"上一轮在排查启动报错"}'
+curl -sS -X POST 'http://localhost:8080/api/harness/intent-probe' -H 'Content-Type: application/json' -d '{"message":"为什么报错帮我修一下","context":"上一轮在排查启动报错"}'
+curl -sS -X POST 'http://localhost:8080/api/harness/intent-probe' -H 'Content-Type: application/json' -d '{"message":"等确认后再修","context":"上一轮在排查启动报错"}'
+```
+
+上下文影响判断的回归示例：
+
+```bash
+curl -sS -X POST 'http://localhost:8080/api/harness/intent-probe' -H 'Content-Type: application/json' -d '{"message":"那我该选哪个？","context":"已讨论 Redis 和 MySQL 的区别"}'
+```
+
+预期 `route=MODEL`、`matchedClarificationKeyword=该选哪个`；最终 `classification` 以模型输出为准。修改 Java 代码后需要重启服务再用 curl 验证。
+
+主对话的阻塞和流式入口共用意图节点。明确的动作、问答和寒暄走规则；含否定的表达、冲突表达和依赖历史的追问会单独调用模型，且不携带工具列表，也不会进入 Agent 循环。分类请求在 system 和 user 消息中都要求只返回枚举，输出上限为 256 tokens，不继承默认推理强度；只接受完整的四种枚举值。模型调用失败、超时或返回无效枚举时，主链路将意图降为 `CLARIFICATION` 并继续本轮对话；独立探针仍返回错误，错误消息带模型原始输出以便排查。分类仅用于选择提示词，不作为工具权限依据。默认渠道由 `LLM_DEFAULT_PROVIDER` 指定，模型由 `LLM_DEFAULT_MODEL` 指定。
+
+主链路每轮 `[Intent]` 日志保留原有字段，并以 `source=RULE`、`source=MODEL` 或 `source=MODEL_FAILED_FALLBACK` 标明判断来源。

@@ -178,13 +178,19 @@ class AgentMessagePipelineTest {
 
         @Override
         public Flow.Publisher<StreamChunk> stream(GenerateOptions options) {
-            synchronized (seen) {
-                seen.add(options);
+            String answer;
+            if ("intent-classification".equals(options.purpose())) {
+                answer = "CHAT";
+            } else {
+                synchronized (seen) {
+                    seen.add(options);
+                }
+                int index = Math.min(cursor.getAndIncrement(), answers.size() - 1);
+                answer = answers.get(index);
             }
-            int index = Math.min(cursor.getAndIncrement(), answers.size() - 1);
             List<StreamChunk> chunks = List.of(
                     new StreamChunk.BlockStart(0, "text"),
-                    new StreamChunk.TextDelta(0, answers.get(index)),
+                    new StreamChunk.TextDelta(0, answer),
                     new StreamChunk.Finish(new FinishReason.Stop()));
             return subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
                 private final AtomicBoolean started = new AtomicBoolean();
@@ -225,14 +231,14 @@ class AgentMessagePipelineTest {
         AgentUseCase useCase = newUseCase(port, new InMemorySessionEventStore());
 
         Thread firstThread = new Thread(() ->
-                useCase.sendMessage(request("a-race", "第一句", cwd)), "first-turn");
+                useCase.sendMessage(request("a-race", "帮我改一下", cwd)), "first-turn");
         firstThread.start();
         assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS), "第一轮应已开始");
 
         // 第二轮必须被明确拒绝，而不是排队或静默串流
         IllegalStateException error = org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class,
-                () -> useCase.sendMessage(request("a-race", "第二句", cwd)));
+                () -> useCase.sendMessage(request("a-race", "帮我修一下", cwd)));
         assertTrue(error.getMessage().contains("正在执行"), error.getMessage());
 
         release.countDown();

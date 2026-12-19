@@ -5,8 +5,8 @@ harness:
       api-key: ${LLM_API_KEY:${DEEPSEEK_API_KEY:}}
       max-tokens: 8192
       context-window: 128000
-      default-model: ${LLM_DEFAULT_MODEL:${DEEPSEEK_DEFAULT_MODEL:deepseek-v4.1-flash}}
-      default-provider: ${LLM_DEFAULT_MODEL:${DEEPSEEK_DEFAULT_CHANNEL_CODE:deepseek}}
+      default-model: ${LLM_DEFAULT_MODEL:${DEEPSEEK_DEFAULT_MODEL:cursor/composer-2.5}}
+      default-provider: ${LLM_DEFAULT_PROVIDER:${DEEPSEEK_DEFAULT_CHANNEL_CODE:deepseek}}
 
   approval:
     required-profiles:

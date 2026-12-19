@@ -127,7 +127,8 @@ public class AgentMessageFactory {
                 new AgentDispatchNode(reactLoopAgent, promptAssembler, conversationHistory,
                         templateProvider, compactionEngine, summarizer, collect);
         StrategyHandler<AgentMessageRequestDTO, AgentMessageContext, AgentMessageResponseDTO> intent =
-                new AgentIntentNode(intentClassifier, dispatch);
+                new AgentIntentNode(new ModelIntentClassifier(intentClassifier, llmRuntimePort, templateProvider),
+                        conversationHistory, dispatch);
         return new AgentResolveNode(agentRegistry, sessionEventStore, intent);
     }
 }

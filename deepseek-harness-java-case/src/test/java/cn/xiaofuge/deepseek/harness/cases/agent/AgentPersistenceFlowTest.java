@@ -137,10 +137,15 @@ class AgentPersistenceFlowTest {
 
         @Override
         public Flow.Publisher<StreamChunk> stream(GenerateOptions options) {
-            synchronized (seen) {
-                seen.add(options);
+            String answer;
+            if ("intent-classification".equals(options.purpose())) {
+                answer = "CHAT";
+            } else {
+                synchronized (seen) {
+                    seen.add(options);
+                }
+                answer = answers.get(Math.min(cursor.getAndIncrement(), answers.size() - 1));
             }
-            String answer = answers.get(Math.min(cursor.getAndIncrement(), answers.size() - 1));
             List<StreamChunk> chunks = List.of(
                     new StreamChunk.BlockStart(0, "text"),
                     new StreamChunk.TextDelta(0, answer),

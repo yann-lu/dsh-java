@@ -7,6 +7,7 @@ import cn.xiaofuge.deepseek.harness.cases.orchestration.AgentMessageContext;
 import cn.xiaofuge.deepseek.harness.cases.orchestration.StrategyHandler;
 import cn.xiaofuge.deepseek.harness.domain.agent.model.valobj.AgentIntent;
 import cn.xiaofuge.deepseek.harness.domain.agent.service.AgentIntentClassifier;
+import cn.xiaofuge.deepseek.harness.domain.agent.service.ConversationHistory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,20 +29,37 @@ public class AgentIntentNode extends AbstractStrategyRouter<AgentMessageRequestD
     private static final Logger log = LoggerFactory.getLogger(AgentIntentNode.class);
 
     private final AgentIntentClassifier classifier;
+    private final ModelIntentClassifier modelClassifier;
+    private final ConversationHistory history;
 
     public AgentIntentNode(AgentIntentClassifier classifier,
                            StrategyHandler<AgentMessageRequestDTO, AgentMessageContext,
                                    AgentMessageResponseDTO> next) {
         super(next);
         this.classifier = classifier;
+        this.modelClassifier = null;
+        this.history = null;
+    }
+
+    public AgentIntentNode(ModelIntentClassifier modelClassifier, ConversationHistory history,
+                           StrategyHandler<AgentMessageRequestDTO, AgentMessageContext,
+                                   AgentMessageResponseDTO> next) {
+        super(next);
+        this.classifier = null;
+        this.modelClassifier = modelClassifier;
+        this.history = history;
     }
 
     @Override
     protected AgentMessageResponseDTO doApply(AgentMessageRequestDTO request, AgentMessageContext context) {
-        AgentIntent intent = classifier.classify(context.userText());
+        IntentClassification classification = modelClassifier == null
+                ? new IntentClassification(classifier.classify(context.userText()), "RULE")
+                : modelClassifier.classifyWithSource(context.userText(),
+                history.rebuildCompletedTurns(context.agent().sessionLog()));
+        AgentIntent intent = classification.intent();
         context.intent(intent);
-        log.info("[Intent] agentId={} text=\"{}\" intent={} prefersTools={}",
-                request.agentId(), truncate(context.userText()), intent, intent.prefersTools());
+        log.info("[Intent] agentId={} text=\"{}\" intent={} prefersTools={} source={}",
+                request.agentId(), truncate(context.userText()), intent, intent.prefersTools(), classification.source());
         return null;
     }
 
